@@ -14,8 +14,25 @@ KEEP = 168  # ~7 days if run hourly
 os.makedirs(BACKUP_DIR, exist_ok=True)
 
 
+# 2026-11-29：讀取改帶匿名登入 token（Firebase 規則要改成 .read: auth != null，沒帶會 401）
+API_KEY = "AIzaSyBFIekk-vqXwYlnwBSRqJ6LtIq1vgInOaI"  # Firebase Web API key（公開用的，同撈單網頁）
+_TOKEN = None
+
+
+def _token():
+    global _TOKEN
+    if _TOKEN is None:
+        req = urllib.request.Request(
+            f"https://identitytoolkit.googleapis.com/v1/accounts:signUp?key={API_KEY}",
+            data=json.dumps({"returnSecureToken": True}).encode(),
+            headers={"Content-Type": "application/json"})
+        with urllib.request.urlopen(req, timeout=20) as r:
+            _TOKEN = json.loads(r.read())["idToken"]
+    return _TOKEN
+
+
 def fetch(path):
-    url = f"{FIREBASE_BASE}/{path}.json"
+    url = f"{FIREBASE_BASE}/{path}.json?auth={_token()}"
     with urllib.request.urlopen(url, timeout=30) as r:
         return json.loads(r.read())
 
