@@ -2661,7 +2661,8 @@ function renderActionModal(){
   const qDiv=h("div",{style:{marginBottom:"12px"}});qDiv.appendChild(h("label",{style:{display:"block",fontSize:"12px",color:"var(--sub)",marginBottom:"6px",fontWeight:600}},"數量"));
   const prevEl=h("div",{style:{fontSize:"14px",color:"var(--sub)",marginBottom:"14px",padding:"8px 12px",background:"#f8fafc",borderRadius:"8px"}});
   // Re-read q from S.items each tick — another user's concurrent edit might have changed it after the modal opened, and the closure-cached it.q would otherwise lie to the user about the post-action result.
-  const updatePrev=()=>{const cur=S.items&&S.items.find(x=>x.id===it.id);const curQ=cur?(cur.q||0):it.q;const p=type==="in"?curQ+Math.max(1,selQ):type==="out"?curQ-Math.max(0,selQ):Math.max(0,selQ);prevEl.innerHTML="";prevEl.appendChild(document.createTextNode((type==="audit"?"校正後":"操作後")+"："));prevEl.appendChild(h("b",{style:{color:col,fontSize:"18px"}},String(p)));if(type==="audit"&&p!==curQ){prevEl.appendChild(h("span",{style:{color:p>curQ?"var(--green)":"var(--red)",fontSize:"13px",marginLeft:"8px"}},"("+(p>curQ?"+":"")+(p-curQ)+")"));}if(confirmBtn){const oa=type==="out"?Math.max(0,selQ):selQ;confirmBtn.textContent=type==="in"?(qTouched?"確認進貨 +"+Math.max(1,selQ):"請先選數量"):type==="out"?"確認出貨 -"+oa:(p===curQ?"請選擇盤點數量":"確認盤點 "+curQ+"→"+p);if(type==="audit"){const same=(p===curQ);if(!tags.length){confirmBtn.disabled=same;confirmBtn.style.opacity=same?0.4:1;}}if(type==="in"){const block=!qTouched||!selN;confirmBtn.disabled=block;confirmBtn.style.opacity=block?0.4:1;}}};
+  let ssAck=false;
+  const updatePrev=()=>{const cur=S.items&&S.items.find(x=>x.id===it.id);const curQ=cur?(cur.q||0):it.q;const p=type==="in"?curQ+Math.max(1,selQ):type==="out"?curQ-Math.max(0,selQ):Math.max(0,selQ);prevEl.innerHTML="";prevEl.appendChild(document.createTextNode((type==="audit"?"校正後":"操作後")+"："));prevEl.appendChild(h("b",{style:{color:col,fontSize:"18px"}},String(p)));if(type==="audit"&&p!==curQ){prevEl.appendChild(h("span",{style:{color:p>curQ?"var(--green)":"var(--red)",fontSize:"13px",marginLeft:"8px"}},"("+(p>curQ?"+":"")+(p-curQ)+")"));}if(confirmBtn){const oa=type==="out"?Math.max(0,selQ):selQ;confirmBtn.textContent=type==="in"?(qTouched?"確認進貨 +"+Math.max(1,selQ):"請先選數量"):type==="out"?"確認出貨 -"+oa:(p===curQ?"請選擇盤點數量":"確認盤點 "+curQ+"→"+p);if(type==="audit"){const same=(p===curQ);if(!tags.length){confirmBtn.disabled=same;confirmBtn.style.opacity=same?0.4:1;}}if(type==="in"){const block=!qTouched||!selN;confirmBtn.disabled=block;confirmBtn.style.opacity=block?0.4:1;}if(type==="out"){ssAck=false;confirmBtn.style.background=col;}}};
   if(type!=="audit"){
     const grid=h("div",{style:{display:"grid",gridTemplateColumns:"repeat(5,1fr)",gap:"6px",marginBottom:"8px"}});
     [1,2,3,4,5,6,7,8,9].forEach(n=>{const dis=false;grid.appendChild(h("button",{className:"num-btn"+(type==="in"?"":(n===1?" active":"")),disabled:dis,onClick:function(){selQ=n;qTouched=true;grid.querySelectorAll("button").forEach((b,i)=>{if(i<9)b.className="num-btn"+((i+1)===n?" active":"");});updatePrev();}},String(n)));});
@@ -2683,18 +2684,31 @@ function renderActionModal(){
   const customInp=h("input",{className:"ipt",placeholder:"調貨對象",style:{marginTop:"8px",display:"none"},onInput:e=>{customT=e.target.value;}});
   if(tags.length){
     const tw=h("div",{style:{display:"flex",flexWrap:"wrap",gap:"6px"}});
-    tags.forEach(t=>{tw.appendChild(h("button",{className:"tag-btn"+(t===selN?" active":""),onClick:function(){if(selN===t){selN="";this.className="tag-btn";try{localStorage.removeItem(_lastTagKey);}catch(e){}}else{selN=t;tw.querySelectorAll("button").forEach(b=>b.className="tag-btn");this.className="tag-btn active";try{localStorage.setItem(_lastTagKey,t);}catch(e){}}customInp.style.display=selN==="調貨"?"block":"none";warnEl.style.display=selN?"none":"block";if(type==="in"){updatePrev();}else{confirmBtn.disabled=!selN;confirmBtn.style.opacity=selN?1:.4;}}},t));});
+    tags.forEach(t=>{tw.appendChild(h("button",{className:"tag-btn"+(t===selN?" active":""),onClick:function(){if(selN===t){selN="";this.className="tag-btn";try{localStorage.removeItem(_lastTagKey);}catch(e){}}else{selN=t;tw.querySelectorAll("button").forEach(b=>b.className="tag-btn");this.className="tag-btn active";try{localStorage.setItem(_lastTagKey,t);}catch(e){}}customInp.style.display=selN==="調貨"?"block":"none";warnEl.style.display=selN?"none":"block";if(type==="in"){updatePrev();}else{confirmBtn.disabled=!selN;confirmBtn.style.opacity=selN?1:.4;ssAck=false;refreshSsWarn();updatePrev();}}},t));});
     nDiv.appendChild(tw);nDiv.appendChild(customInp);nDiv.appendChild(warnEl);
     // Reflect the pre-selected tag in initial UI state — without this 調貨 wouldn't show customInp until re-tap, and the * 必選 warning would mislead.
     if(selN){customInp.style.display=selN==="調貨"?"block":"none";warnEl.style.display="none";}
   }else{nDiv.appendChild(h("input",{className:"ipt",placeholder:"盤點備註",onInput:e=>{selN=e.target.value;}}));}
   box.appendChild(nDiv);
+  // 今天已經扣過店銷 → 黃色提醒，確認鈕要按第二次才會再扣（杰哥 2026-12-06）
+  const ssWarn=h("div",{style:{display:"none",fontSize:"13px",color:"#92400e",background:"#fffbeb",border:"1px solid #fcd34d",borderRadius:"8px",padding:"8px 12px",marginBottom:"12px",lineHeight:1.6}});
+  const refreshSsWarn=()=>{
+    if(type!=="out"||selN!=="店銷"){ssWarn.style.display="none";ssAck=false;return false;}
+    const r=ssTodayHits(it.id);if(r.net<=0){ssWarn.style.display="none";return false;}
+    ssWarn.innerHTML="";ssWarn.appendChild(h("b",null,"⚠ 這個品項今天已經店銷扣過 "+r.net+" 件，請確認是不是同一筆："));
+    r.rows.forEach(x=>ssWarn.appendChild(h("div",null,"・"+x.t+" "+(x.pos?"POS 結帳":"庫存按店銷")+"（"+(x.u||"?")+"）-"+x.q+(x.ref?" "+x.ref:""))));
+    if(r.back)ssWarn.appendChild(h("div",{style:{color:"var(--sub)"}},"（其中 "+r.back+" 件已撤銷／退貨）"));
+    ssWarn.appendChild(h("div",{style:{marginTop:"4px"}},"同一筆就不用再扣，直接關掉；客人真的又買一件才按確認。"));
+    ssWarn.style.display="block";return true;
+  };
+  box.appendChild(ssWarn);
   updatePrev();box.appendChild(prevEl);
   // Audit must start disabled until user picks a number that differs from current qty. For in/out, also enabled if a pre-selected tag from localStorage is valid.
   const canInit=type==="in"?false:((!tags.length&&type!=="audit")||(tags.length>0&&!!selN));
   const initLabel=type==="in"?"請先選數量":type==="out"?"確認出貨 -1":"請選擇盤點數量";
-  var confirmBtn=h("button",{disabled:!canInit,style:{width:"100%",padding:"13px",borderRadius:"12px",border:"none",background:col,color:"#fff",fontSize:"15px",fontWeight:700,cursor:"pointer",opacity:canInit?1:.4,boxShadow:"0 2px 8px rgba(0,0,0,.1)"},onClick:function(){if(this.disabled)return;this.disabled=true;const ct=(customT||"").trim();const sn=(selN||"").trim();const fn=sn==="調貨"&&ct?"調貨："+ct:sn;doAction(type,it,selQ,fn);}},initLabel);
+  var confirmBtn=h("button",{disabled:!canInit,style:{width:"100%",padding:"13px",borderRadius:"12px",border:"none",background:col,color:"#fff",fontSize:"15px",fontWeight:700,cursor:"pointer",opacity:canInit?1:.4,boxShadow:"0 2px 8px rgba(0,0,0,.1)"},onClick:function(){if(this.disabled)return;if(!ssAck&&refreshSsWarn()){ssAck=true;this.textContent="已扣過了，確定還要再扣 -"+Math.max(0,selQ);this.style.background="var(--red)";return;}this.disabled=true;const ct=(customT||"").trim();const sn=(selN||"").trim();const fn=sn==="調貨"&&ct?"調貨："+ct:sn;doAction(type,it,selQ,fn);}},initLabel);
   box.appendChild(confirmBtn);
+  refreshSsWarn();
   // Skip TEXTAREA (newlines) and BUTTON (let focused button handle its own Enter — otherwise pressing Enter while focused on a num/tag button would submit confirm instead of selecting that option).
   // 進貨不吃 Enter 快捷 —— 這是「數量會變多」的動作，誤觸成本最高，一定要人真的按到那顆按鈕。
   box.addEventListener("keydown",e=>{if(type!=="in"&&e.key==="Enter"&&!e.isComposing&&e.keyCode!==229&&e.target.tagName!=="TEXTAREA"&&e.target.tagName!=="BUTTON"&&!confirmBtn.disabled){e.preventDefault();confirmBtn.click();}});
@@ -3990,6 +4004,17 @@ function renderHealthCheck(){
 //   - 打開統計時 loadStoreSales 會把 logs 裡還沒存進來的店銷補進去（第一次 = 把 6 月以來的舊資料搬過來）
 // 金額：沒有實際成交價，用「建議售價 × 件數」估（手填售價優先，其次價目表）。存當下的建議售價 p，之後價目表調價不影響已賣出的。
 const _ssTime=t=>{const d=new Date(String(t||"").replace(/\//g,"-").replace(" ","T"));return isNaN(d)?0:d.getTime();};
+// 杰哥 2026-12-06：店銷鈕不停用（POS 還沒全面換過去），改成「今天這個品項已經扣過店銷就提醒」。
+// POS 結帳扣庫存會寫「店銷-N #POS單號」(src:POS)，店員按的是「店銷-N」——兩種都算。
+// 扣掉同一天的撤銷／POS 退貨／POS 作廢還原，算出「今天淨扣幾件」；>0 才提醒。
+function ssTodayHits(iid){
+  const today=ts().slice(0,10);let out=0,back=0;const rows=[];
+  (S.logs||[]).forEach(l=>{if(!l||l.iid!==iid||String(l.t||"").slice(0,10)!==today)return;
+    const d=String(l.d||"");const dq=Math.abs((Number(l.nq)||0)-(Number(l.pq)||0))||1;
+    if(String(l.a||"").indexOf("出貨")>=0&&/^店銷/.test(d)){out+=dq;rows.push({t:String(l.t).slice(11,16),u:l.u||"",q:dq,pos:/#POS/.test(d)||l.src==="POS",ref:(d.match(/#POS\w+/)||[""])[0]});}
+    else if(String(l.a||"").indexOf("進貨")>=0&&(/^\(撤銷\)/.test(d)||/^(退貨入庫|作廢還原).*#POS/.test(d)))back+=dq;});
+  return {net:out-back,out,back,rows:rows.reverse()};
+}
 function ssRecord(logEntry,it,qty){
   const sg=sugOf(it);
   const rec={t:logEntry.t,iid:it.id,b:it.b||"",n:it.n||"",c:it.c||"",q:qty,u:logEntry.u||""};
