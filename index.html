@@ -313,6 +313,14 @@ function sanitizeItem(x){
   });
   return x;
 }
+// ── 來源追蹤（杰哥 2026-12-06）──
+// 11/24 有 24 筆被程式直接寫進資料庫、沒留任何紀錄（造成 MC10/N520 重複）。
+// 之後每筆新增都要帶 cb（誰）＋ ca（何時）。不管從哪寫進來（App、bot、腳本），
+// 只要 2026-12-06 之後建立卻沒有 cb，或 cb 被標成「來源不明」，就標紅。
+const SRC_CUTOFF=new Date(2026,11,6).getTime();
+function idTime(id){if(typeof id!=="string"||!/^[0-9a-z]{12}$/.test(id))return 0;const t=parseInt(id.slice(0,8),36);return (t>1.6e12&&t<4e12)?t:0;}
+function isUnknownSrc(it){if(!it)return false;if(it.cb==="來源不明")return true;return !it.cb&&idTime(it.id)>=SRC_CUTOFF;}
+function srcLabel(it){if(!it)return"";if(isUnknownSrc(it)){const t=idTime(it.id);return"來源不明"+(t?"（"+new Date(t).toLocaleString("zh-TW",{hour12:false}).replace(/:\d\d$/,"")+" 建立，沒有紀錄是誰）":"");}if(it.cb)return"建立："+it.cb+(it.ca?"　"+it.ca:"");return"";}
 // Merge a fresh server items array with any in-flight optimistic state. Used by fbLoad, moveItems, doUpdateMeta — any path that wholesale-replaces S.items from a Firebase response.
 // Without this, a doAction still awaiting fbTxItem will briefly see its locally-bumped q flicker back to the server value, then jump to the post-tx value once the round-trip completes.
 function mergeWithPending(remote){
@@ -2134,7 +2142,7 @@ async function doAdd(f){
   if(!S.items)return;  // Same logout guard as doAction — if S.items is null we'd crash on the optimistic spread below.
   try{localStorage.removeItem("inv_add_draft");}catch(e){}  // 成功送出→清掉草稿
 
-  const ni={id:uid(),b:f.b,c:f.c,n:f.n,q:f.q,z:f.z};
+  const ni={id:uid(),b:f.b,c:f.c,n:f.n,q:f.q,z:f.z,cb:S.user||"",ca:ts()};  // cb/ca＝誰、何時建立（杰哥 2026-12-06：新增一定要留來源）
   if(f.img)ni.img=normalizeImgUrl(f.img);if(f.ph)ni.ph=f.ph;if(f.dsc)ni.dsc=f.dsc;
   // Optimistic add
   _pendingItems.bump(ni.id);
@@ -2183,8 +2191,9 @@ async function doUpdateMeta(id,patch){
     if("c" in patch&&patch.c)next.c=patch.c;
     if("n" in patch&&patch.n)next.n=patch.n;
     if("z" in patch&&patch.z)next.z=patch.z;
+    if("cb" in patch&&patch.cb){next.cb=String(patch.cb);if(!next.ca)next.ca=ts();}
     const _eq=(a,b)=>(a==null?"":a)===(b==null?"":b);
-    if((cur.img||"")===(next.img||"")&&(cur.ph||"")===(next.ph||"")&&(cur.dsc||"")===(next.dsc||"")&&_eq(cur.rp,next.rp)&&_eq(cur.cost,next.cost)&&_eq(cur.price,next.price)&&(cur.plc||"")===(next.plc||"")&&(cur.sku||"")===(next.sku||"")&&cur.b===next.b&&cur.c===next.c&&cur.n===next.n&&(cur.z||"店內")===(next.z||"店內")){noChange=true;return undefined;}
+    if((cur.img||"")===(next.img||"")&&(cur.ph||"")===(next.ph||"")&&(cur.dsc||"")===(next.dsc||"")&&_eq(cur.rp,next.rp)&&_eq(cur.cost,next.cost)&&_eq(cur.price,next.price)&&(cur.plc||"")===(next.plc||"")&&(cur.sku||"")===(next.sku||"")&&(cur.cb||"")===(next.cb||"")&&cur.b===next.b&&cur.c===next.c&&cur.n===next.n&&(cur.z||"店內")===(next.z||"店內")){noChange=true;return undefined;}
     return next;
   }).catch(e=>{console.error(e);return{committed:false};});
   if(noChange)return true;
@@ -2613,6 +2622,7 @@ function renderRow(it){
     if(!pv)dot.onclick=e=>{e.stopPropagation();S.modal={t:"detail",id:it.id,edit:true};render();};
     nameWrap.appendChild(dot);
   }
+  if(isUnknownSrc(it))nameWrap.appendChild(h("span",{style:{fontSize:"10px",fontWeight:700,color:"#fff",background:"var(--red)",borderRadius:"6px",padding:"2px 6px",flexShrink:0,whiteSpace:"nowrap"},title:srcLabel(it)},"來源不明"));
   row.appendChild(nameWrap);
   // 叫貨標記：只用一顆小紅點（幾乎不佔寬度，不再壓縮品名）；數量也會變紅字一起提示
   if(reorder)row.appendChild(h("span",{style:{flexShrink:0,fontSize:"13px",color:"#dc2626",lineHeight:1,margin:"0 1px"},title:"要叫貨（庫存 "+q+" ≤ 叫貨門檻 "+reorderTh(it)+"）"},"●"));
@@ -3009,6 +3019,8 @@ function renderDetailModal(){
     h("span",{style:{padding:"3px 10px",borderRadius:"12px",background:col+"18",color:col,fontSize:"12px",fontWeight:700}},it.b),
     h("span",{style:{padding:"3px 10px",borderRadius:"12px",background:"#f1f5f9",color:"var(--sub)",fontSize:"12px",fontWeight:600}},it.c),
     h("span",{style:{padding:"3px 10px",borderRadius:"12px",background:it.z==="倉庫"?"#fef3c7":"#dbeafe",color:it.z==="倉庫"?"#b45309":"var(--blue)",fontSize:"12px",fontWeight:600}},it.z||"店內"),
+    srcLabel(it)?h("span",{style:{padding:"3px 10px",borderRadius:"12px",background:isUnknownSrc(it)?"#fef2f2":"#f8fafc",color:isUnknownSrc(it)?"var(--red)":"var(--sub)",fontSize:"11px",fontWeight:isUnknownSrc(it)?700:500}},srcLabel(it)):null,
+    (isUnknownSrc(it)&&!pv)?h("button",{style:{padding:"3px 10px",borderRadius:"12px",border:"1px solid var(--red)",background:"#fff",color:"var(--red)",fontSize:"11px",fontWeight:700,cursor:"pointer"},onClick:async function(){if(!confirm("確認這筆不是重複、數量也對了？\n會記成「"+S.user+" 確認」，紅色標記就會消失。"))return;this.disabled=true;const ok=await doUpdateMeta(it.id,{cb:"來源不明（"+S.user+" "+ts()+" 確認）"});if(ok){logActivity("確認來源",it.b+" "+it.n);showToast("✅ 已標記確認");}render();}},"標記為已確認"):null,
     h("span",{style:{marginLeft:"auto",padding:"4px 12px",borderRadius:"10px",background:it.q<=0?"#fef2f2":it.q<=2?"#fff7ed":"#f0f9ff",color:it.q<=0?"var(--red)":it.q<=2?"var(--orange)":"var(--blue)",fontSize:"18px",fontWeight:800}},it.q<0?"欠 "+(-it.q):"× "+it.q)
   ));
   const isEdit=S.modal.edit;
@@ -4479,7 +4491,7 @@ async function importCsv(text){
     if(!b||!n||isReservedKey(b)||isReservedKey(c)||isReservedKey(n)){bad++;return;}
     if(exist.has(b+"|"+n)){skipped++;return;}
     exist.add(b+"|"+n);
-    const it=sanitizeItem({id:uid(),b,c,n,q:parseInt(r[3])||0,z:(String(r[4]||"").trim()==="倉庫"?"倉庫":"店內"),img:normalizeImgUrl(String(r[5]||"").trim()),dsc:String(r[6]||"").trim(),cost:String(r[7]||"").trim(),price:String(r[8]||"").trim(),rp:String(r[9]||"").trim()});
+    const it=sanitizeItem({id:uid(),cb:(S.user||"")+"（CSV匯入）",ca:ts(),b,c,n,q:parseInt(r[3])||0,z:(String(r[4]||"").trim()==="倉庫"?"倉庫":"店內"),img:normalizeImgUrl(String(r[5]||"").trim()),dsc:String(r[6]||"").trim(),cost:String(r[7]||"").trim(),price:String(r[8]||"").trim(),rp:String(r[9]||"").trim()});
     if(!it.img)delete it.img;if(!it.dsc)delete it.dsc;
     toAdd.push(it);
   });
@@ -4583,7 +4595,8 @@ function renderMain(){
   // 重複健檢：不再自動跳橫幅（一直顯示會讓人緊張）。改成一顆低調小按鈕，需要時自己點開檢查。
   if(!isPreview()){
     root.appendChild(h("div",{style:{padding:"0 16px",margin:"2px 0 6px"}},
-      h("button",{style:{fontSize:"12px",color:"var(--sub)",background:"#fff",border:"1px solid var(--border)",borderRadius:"8px",padding:"6px 12px",cursor:"pointer",fontWeight:600},onClick:()=>{S.modal={t:"dup"};render();}},"🔁 檢查重複品項")));
+      h("button",{style:{fontSize:"12px",color:"var(--sub)",background:"#fff",border:"1px solid var(--border)",borderRadius:"8px",padding:"6px 12px",cursor:"pointer",fontWeight:600},onClick:()=>{S.modal={t:"dup"};render();}},"🔁 檢查重複品項"),
+      (()=>{const n=(S.items||[]).filter(isUnknownSrc).length;return n?h("button",{style:{fontSize:"12px",color:"#fff",background:"var(--red)",border:"none",borderRadius:"8px",padding:"6px 12px",cursor:"pointer",fontWeight:700,marginLeft:"6px"},onClick:()=>{S.modal={t:"unk"};render();}},"⚠ "+n+" 筆來源不明"):null;})()));
   }
   // Tabs — log tab shows a small today-count badge so users can see "12 things happened today" at a glance.
   const tabBar=h("div",{style:{display:"flex",alignItems:"center",padding:"0 16px",borderBottom:"1px solid var(--border)",background:"#fff",overflowX:"auto",scrollbarWidth:"none"}});
@@ -5385,6 +5398,22 @@ function renderMain(){
           _shoot,
           h("span",{style:{fontSize:"11px",color:"var(--blue)",flexShrink:0}},"✏️")
         ));});
+    });
+    root.appendChild(h("div",{className:"modal-bg"},h("div",{className:"modal-overlay",onClick:()=>{S.modal=null;render();}}),box));
+  }
+  // 來源不明 modal（杰哥 2026-12-06）
+  if(S.modal&&S.modal.t==="unk"){
+    const list=(S.items||[]).filter(isUnknownSrc).sort((a,b)=>idTime(b.id)-idTime(a.id));
+    const box=h("div",{className:"modal-box",style:{maxWidth:"560px"}});
+    box.appendChild(h("div",{style:{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:"10px"}},
+      h("h3",{style:{fontSize:"16px",fontWeight:700}},"⚠ 來源不明的品項"),
+      h("button",{style:{background:"none",border:"none",color:"var(--sub)",cursor:"pointer",fontSize:"18px"},onClick:()=>{S.modal=null;render();}},"✕")));
+    box.appendChild(h("div",{style:{fontSize:"12px",color:"var(--sub)",marginBottom:"12px",padding:"8px 12px",background:"#fef2f2",borderRadius:"8px",lineHeight:1.6}},"這些品項不是從庫存系統「＋新增」或「CSV 匯入」建的，沒有記錄是誰加的。請確認是不是重複、數量對不對；確認沒問題可在品項裡按「標記為已確認」。"));
+    if(!list.length)box.appendChild(h("div",{style:{padding:"30px",textAlign:"center",color:"var(--green)",fontWeight:600}},"✅ 沒有來源不明的品項"));
+    list.forEach(it=>{
+      box.appendChild(h("div",{style:{display:"flex",alignItems:"center",gap:"8px",padding:"8px 10px",border:"1px solid var(--border)",borderRadius:"8px",marginBottom:"6px",cursor:"pointer"},onClick:()=>{S.modal={t:"detail",id:it.id,back:{t:"unk"}};render();}},
+        h("div",{style:{flex:1,minWidth:0}},h("div",{style:{fontSize:"14px",fontWeight:600}},it.n),h("div",{style:{fontSize:"11px",color:"var(--sub)"}},it.b+" / "+it.c+" / "+(it.z||"店內")+"　"+srcLabel(it).replace(/^來源不明/,""))),
+        h("span",{style:{fontWeight:700,fontSize:"14px",minWidth:"30px",textAlign:"center"}},String(it.q))));
     });
     root.appendChild(h("div",{className:"modal-bg"},h("div",{className:"modal-overlay",onClick:()=>{S.modal=null;render();}}),box));
   }
