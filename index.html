@@ -223,6 +223,27 @@ function goOnline(){
 }
 function goOffline(){try{if(_presTimer){clearInterval(_presTimer);_presTimer=null;}if(S.user)dbP.child(presKey(S.user)).remove().catch(()=>{});}catch(e){}}
 // 登出（共用：右上登出鈕 + 午夜自動登出）— 從原本內嵌 handler 抽出。
+/* 下班一鍵登出（2026-12-10 杰哥）：撈單／庫存／POS／課務共用 Firebase logoutAll/{名字}。
+   at（伺服器時間）比這台登入時間晚 → 登出這個人。誰下班打卡或按「全部系統登出」都會寫這筆。 */
+const LOGOUT_ALL=(function(){
+  const KEY="inv_login_at";let off=0,who=null,ref=null;
+  try{db.ref(".info/serverTimeOffset").on("value",s=>{off=s.val()||0;});}catch(e){}
+  function markLogin(){try{localStorage.setItem(KEY,String(Date.now()+off));}catch(e){}}
+  async function fire(src){if(!S.user||isPreview())return;await authReady;await db.ref("logoutAll/"+S.user).set({at:firebase.database.ServerValue.TIMESTAMP,src:src||"庫存",by:S.user});}
+  function watch(){
+    const u=(S.phase==="ready"&&!isPreview())?S.user:null;if(u===who)return;
+    if(ref){try{ref.off();}catch(e){}ref=null;}
+    who=u;if(!u)return;
+    if(!localStorage.getItem(KEY))markLogin();
+    authReady.then(()=>{if(who!==u)return;ref=db.ref("logoutAll/"+u);
+      ref.on("value",s=>{const v=s.val();if(!v||!v.at||S.user!==u||S.phase!=="ready")return;
+        if(localStorage.getItem("ya_store_pc")!=="1")return;// 杰哥 12/10：只登出店內電腦
+        if(v.at>(+localStorage.getItem(KEY)||0)){try{localStorage.removeItem(KEY);}catch(e){}doInvLogout("全部系統登出："+(v.src||""));showToast("已登出："+u+(String(v.src||"").indexOf("下班")>=0?" 下班打卡了":" 按了全部系統登出"));}
+      },()=>{});});
+  }
+  setInterval(watch,1500);
+  return {markLogin,fire};
+})();
 function doInvLogout(reason){
   _mnInvClose();
   if(!isPreview())logActivity(reason?("登出（"+reason+"）"):"登出");
@@ -2502,6 +2523,7 @@ function renderLogin(){
     S.role=userRecord.role||"user";
     S.users=users;
     try{localStorage.setItem("inv_user",pickedUser);localStorage.setItem("inv_pass",enteredPass);localStorage.setItem("inv_login_day",_mnToday());}catch(e){}
+    try{LOGOUT_ALL.markLogin();}catch(e){}
     _mnPrompted=false;
     this.textContent="連線中…";
     logActivity("登入");
@@ -3503,6 +3525,16 @@ function renderAccountModal(){
     ),
     h("span",{style:{padding:"4px 12px",borderRadius:"12px",fontSize:"12px",fontWeight:700,background:roleBadge.bg,color:roleBadge.fg}},roleBadge.txt)
   ));
+  if(!isPreview()){
+    box.appendChild(h("button",{style:{width:"100%",padding:"11px",borderRadius:"10px",border:"none",background:"var(--red)",color:"#fff",fontSize:"14px",fontWeight:700,cursor:"pointer",marginBottom:"4px"},onClick:async()=>{
+      if(!confirm("把「"+S.user+"」在店內電腦上的撈單、庫存、POS、課務全部登出？\n（只登出有勾「店內電腦」的電腦，手機和家裡電腦不受影響）"))return;
+      try{await LOGOUT_ALL.fire("全部系統登出");}catch(e){showToast("⚠ 登出訊號沒送出去");}
+    }},"登出店內電腦"));
+    const spc=h("input",{type:"checkbox",style:{width:"18px",height:"18px"}});spc.checked=localStorage.getItem("ya_store_pc")==="1";
+    spc.onchange=()=>{try{if(spc.checked)localStorage.setItem("ya_store_pc","1");else localStorage.removeItem("ya_store_pc");}catch(e){}showToast(spc.checked?"這台設為店內電腦":"這台不是店內電腦了");};
+    box.appendChild(h("label",{style:{display:"flex",alignItems:"center",gap:"8px",fontWeight:700,fontSize:"14px",marginTop:"10px",cursor:"pointer"}},spc,"這台是店內電腦"));
+    box.appendChild(h("div",{style:{fontSize:"11px",color:"var(--sub)",marginBottom:"14px",lineHeight:1.6}},"勾了之後，有人在撈單或 POS 打下班卡，這台電腦上他的撈單、庫存會自動登出（跟撈單是同一個勾）。手機、家裡電腦不要勾。"));
+  }
   if(isPreview()){
     box.appendChild(h("div",{style:{padding:"12px",textAlign:"center",color:"var(--sub)",fontSize:"13px",background:"#f8fafc",borderRadius:"10px"}},"預覽模式無需密碼，登出即可切換帳號"));
     return h("div",{className:"modal-bg"},h("div",{className:"modal-overlay",onClick:closeFn}),box);
