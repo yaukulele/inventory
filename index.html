@@ -2579,6 +2579,7 @@ function highlightText(text,search){
   return nodes;
 }
 function renderRow(it){
+  if(it._ghost)return renderGhostRow(it);
   const q=it.q,reorder=needsReorder(it),qColor=q<=0?"var(--red)":reorder?"var(--orange)":"var(--text)";
   const qBg=q<=0?"#fef2f2":reorder?"#fff7ed":"#f0f9ff";
   const pv=isPreview();
@@ -2611,9 +2612,10 @@ function renderRow(it){
     const nm=h("span",{style:{fontSize:"14px",fontWeight:500,color:"var(--text)",overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap",display:"block"},title:it.n},...highlightText(it.n,S.search));
     const pq=(partnerQtyByYid()||{})[it.id];
     nameWrap.appendChild(h("div",{style:{flex:1,minWidth:0}},nm,
-      (sg&&sg.v)||pq?h("div",{style:{fontSize:"11px",fontWeight:700,lineHeight:1.2,marginTop:"1px",display:"flex",gap:"8px"}},
+      h("div",{style:{fontSize:"11px",fontWeight:700,lineHeight:1.2,marginTop:"1px",display:"flex",gap:"8px",flexWrap:"wrap",alignItems:"center"}},
         sg&&sg.v?h("span",{style:{color:"#15803d"}},ntw(sg.v)):null,
-        pq?h("span",{style:{color:"#1d4ed8"},title:"放在立米特的寄庫數量"},PARTNER_NAME+"寄庫 "+pq):null):null));
+        zoneChips(it),
+        pq?h("span",{style:{color:"#1d4ed8"},title:"放在立米特的寄庫數量"},PARTNER_NAME+"寄庫 "+pq):null)));
   }
   if(!itemHasImg(it)||!it.dsc){
     // Clicking the orange dot is a shortcut to "fill missing info" — opens straight into edit mode instead of detail-view-then-edit. Stop propagation so the parent nameWrap's plain-detail click doesn't fire.
@@ -2633,6 +2635,29 @@ function renderRow(it){
     row.appendChild(h("button",{className:"circle-btn","aria-label":"盤點 "+it.n,title:"盤點",style:{background:"#f0f9ff",color:"var(--blue)",fontSize:"12px"},onClick:()=>{S.modal={t:"audit",it};render();}},"📋"));
     row.appendChild(h("button",{className:"circle-btn del","aria-label":"刪除 "+it.n,title:"刪除",style:{background:"#fef2f2",color:"var(--red)",fontSize:"12px"},onClick:()=>doDel(it)},"✕"));
   }
+  return row;
+}
+
+/* 店 X・倉 X・共 X 小字；現在這個分頁的那格加粗 */
+function zoneChips(it){
+  const c=zoneCounts(it);const cur=it.z||"店內";
+  const one=(lbl,v,on)=>h("span",{style:{color:on?"var(--text)":"var(--sub)",fontWeight:on?800:600}},lbl+" ",h("span",{style:{color:v<=0?"var(--red)":on?"var(--blue)":"var(--text)"}},String(v)));
+  return h("span",{style:{display:"inline-flex",gap:"6px",alignItems:"center",whiteSpace:"nowrap"},title:"店內 "+c.s+"／倉庫 "+c.w+"／總共 "+c.t},
+    one("店",c.s,cur==="店內"),h("span",{style:{color:"#cbd5e1"}},"·"),one("倉",c.w,cur==="倉庫"),h("span",{style:{color:"#cbd5e1"}},"·"),
+    h("span",{style:{color:"#7c3aed",fontWeight:800}},"共 "+c.t));
+}
+/* 只在另一區有的商品：顯示用，沒有加減鈕；按「去倉庫／去店內」跳過去那邊加減 */
+function renderGhostRow(it){
+  const otherTab=it._gz==="倉庫"?"warehouse":"store";const lbl=it._gz==="倉庫"?"只在倉庫":"只在店內";
+  const row=h("div",{className:"row",style:{opacity:.72,background:"#f8fafc"}});
+  const thumb=h("div",{style:{width:"32px",height:"32px",borderRadius:"8px",overflow:"hidden",flexShrink:0,background:"#f1f5f9",border:"1px solid var(--border)",display:"flex",alignItems:"center",justifyContent:"center",fontSize:"12px",color:"#cbd5e1",cursor:"pointer"},onClick:()=>{S.modal={t:"detail",id:it.id};render();}});
+  if(itemHasImg(it)){thumb.appendChild(itemImgEl(it,{width:"100%",height:"100%",objectFit:"cover",display:"block"},()=>{thumb.innerHTML="";}));}else thumb.appendChild(h("span",{},"📷"));
+  row.appendChild(thumb);
+  row.appendChild(h("div",{style:{flex:1,minWidth:0,overflow:"hidden",cursor:"pointer"},onClick:()=>{S.modal={t:"detail",id:it.id};render();}},
+    h("span",{style:{fontSize:"14px",fontWeight:500,color:"var(--text)",overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap",display:"block"},title:it.n},...highlightText(it.n,S.search)),
+    h("div",{style:{fontSize:"11px",fontWeight:700,lineHeight:1.2,marginTop:"1px",display:"flex",gap:"8px",flexWrap:"wrap",alignItems:"center"}},
+      h("span",{style:{color:"#fff",background:"#94a3b8",borderRadius:"6px",padding:"1px 6px",fontSize:"10px"}},lbl),zoneChips(it))));
+  row.appendChild(h("button",{style:{flexShrink:0,padding:"6px 10px",borderRadius:"16px",border:"1px solid var(--border)",background:"#fff",color:"var(--blue)",fontSize:"12px",fontWeight:700,cursor:"pointer",whiteSpace:"nowrap"},title:"到"+it._gz+"分頁加減",onClick:()=>{S.tab=otherTab;S.search=it.n;S._skipScrollRestore=true;render();}},"去"+it._gz+" →"));
   return row;
 }
 
@@ -4553,10 +4578,22 @@ function dupRecommendKeep(items){
     return (b.q||0)-(a.q||0);
   })[0];
 }
+/* 店內／倉庫對照（2026-12-10 杰哥）：同一個商品在兩區是兩筆，用「品名」對起來，每列顯示 店 X・倉 X・共 X。
+   品名比對忽略大小寫、空白、-、括號，和「(倉)」這種標記；同品牌優先，同品牌對不到才看別的品牌。只做顯示，加減還是在各自分頁。 */
+const _zKey=n=>String(n||"").replace(/[（(]\s*倉\s*[)）]/g,"").toUpperCase().replace(/[^A-Z0-9\u4e00-\u9fff]/g,"");
+let _zIdxSrc=null,_zIdx=null;
+function _zIndex(){const items=S.items||[];if(_zIdxSrc===items&&_zIdx)return _zIdx;const m=new Map();items.forEach(x=>{if(!x)return;const k=_zKey(x.n);if(!k)return;if(!m.has(k))m.set(k,[]);m.get(k).push(x);});_zIdxSrc=items;_zIdx=m;return m;}
+function zoneSibs(it){const z=it.z||"店內";const all=(_zIndex().get(_zKey(it.n))||[]).filter(x=>(x.z||"店內")!==z);if(!all.length)return all;const same=all.filter(x=>x.b===it.b);return same.length?same:all;}
+function zoneCounts(it){const z=it.z||"店內";const own=it._ghost?0:(it.q||0);
+  const other=it._ghost?(it._oq||0):zoneSibs(it).reduce((s,x)=>s+(x.q||0),0);const s=(z==="倉庫"?other:own),w=(z==="倉庫"?own:other);return{s,w,t:s+w};}
 function renderMain(){
   const items=S.items||[];const zone=S.tab==="warehouse"?"倉庫":"店內";
   let fil=items.filter(x=>(x.z||"店內")===zone);
-  if(!S.showZero)fil=fil.filter(x=>x.q!==0);
+  // 另一區才有、這區沒有的商品也列出來（灰色「只在倉庫／只在店內」，不能在這裡加減）
+  // 杰哥：倉庫頁不列「只在店內」的，只有店內頁會拉倉庫的進來
+  if(!S._selectMode&&zone==="店內"){const otherZ="倉庫";
+    items.forEach(x=>{if(!x||(x.z||"店內")!==otherZ)return;if(zoneSibs(x).length)return;fil.push({...x,z:zone,q:0,_ghost:true,_gz:otherZ,_oq:x.q||0});});}
+  if(!S.showZero)fil=fil.filter(x=>zoneCounts(x).t!==0);
   if(S.search){const terms=S.search.toLowerCase().split(/\s+/).filter(Boolean);fil=fil.filter(x=>_searchHit(x,terms));}
   // Object.create(null) so that user-controlled brand/cat strings like "__proto__" can't poison the prototype chain — defense in depth even though isReservedKey blocks at input.
   const m=Object.create(null);fil.forEach(it=>{const b=it.b||"其他";if(!m[b])m[b]=Object.create(null);const c=it.c||"?";if(!m[b][c])m[b][c]=[];m[b][c].push(it);});
@@ -4686,7 +4723,7 @@ function renderMain(){
     const pvMode=isPreview();
     grouped.forEach(({b,cats},bi)=>{const bk=(S.tab==="store"?"S":"W")+b;const bo=S.search?true:S.bOpen[bk];const col=gc(b);const bT=cats.reduce((s,c)=>s+c.its.reduce((s2,x)=>s2+x.q,0),0);const bC=cats.reduce((s,c)=>s+c.its.length,0);
       // Surface attention items in the collapsed brand header so users don't have to expand every brand to find what needs restocking.
-      const bZero=cats.reduce((s,c)=>s+c.its.filter(x=>x.q<=0).length,0);
+      const bZero=cats.reduce((s,c)=>s+c.its.filter(x=>!x._ghost&&x.q<=0).length,0);
       const bLow=cats.reduce((s,c)=>s+c.its.filter(x=>x.q>0&&x.q<=reorderTh(x)).length,0);
       // No drag in select mode — taps inside select mode should only toggle selection. Otherwise dragging a brand header would compete with the row click handlers.
       const bCard=h("div",{className:"card",style:{marginBottom:"10px"},draggable:!pvMode&&!S._selectMode});
@@ -4758,7 +4795,8 @@ function renderMain(){
           const row=renderRow(it);
           // Disable drag listeners entirely in select mode — renderRow's select-mode branch handles row.onclick for toggling, so adding drag handlers on top would race and could trigger spurious cross-cat moves.
           if(S._selectMode){bCard.appendChild(row);return;}
-          row.draggable=!pvMode;
+          row.draggable=!pvMode&&!it._ghost;
+          if(it._ghost){bCard.appendChild(row);return;}
           row.addEventListener("dragstart",e=>{e.stopPropagation();clearDrag();dragItemId=it.id;dragItemSrcBrand=b;dragItemSrcCat=c;armDrag(row);e.dataTransfer.effectAllowed="move";row.style.opacity="0.5";});
           row.addEventListener("dragend",()=>{clearDrag();disarmDrag();row.style.opacity="1";});
           row.addEventListener("dragover",e=>{e.preventDefault();e.stopPropagation();
@@ -5489,7 +5527,7 @@ function renderMain(){
   if(S._selectMode&&!isPreview()&&(S.tab==="store"||S.tab==="warehouse")){
     const selSize=S._sel?S._sel.size:0;
     // "全選" toggles all currently filtered/visible items in this zone — respects search + showZero so user can search "EG弦", 全選, delete.
-    const visibleIds=fil.map(x=>x.id);
+    const visibleIds=fil.filter(x=>!x._ghost).map(x=>x.id);
     const allVisibleSelected=visibleIds.length>0&&S._sel&&visibleIds.every(id=>S._sel.has(id));
     // flex-wrap so action buttons drop to a second row on narrow phones instead of overflowing the viewport horizontally.
     const bar=h("div",{style:{position:"fixed",bottom:0,left:0,right:0,background:"rgba(255,255,255,.96)",backdropFilter:"blur(8px)","-webkit-backdrop-filter":"blur(8px)",borderTop:"2px solid var(--blue)",padding:"10px 12px",display:"flex",gap:"6px",alignItems:"center",flexWrap:"wrap",zIndex:50,boxShadow:"0 -6px 18px rgba(15,23,42,.10)"}});
