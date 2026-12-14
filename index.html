@@ -341,6 +341,9 @@ function sanitizeItem(x){
 const SRC_CUTOFF=new Date(2026,11,6).getTime();
 function idTime(id){if(typeof id!=="string"||!/^[0-9a-z]{12}$/.test(id))return 0;const t=parseInt(id.slice(0,8),36);return (t>1.6e12&&t<4e12)?t:0;}
 function isUnknownSrc(it){if(!it)return false;if(it.cb==="來源不明")return true;return !it.cb&&idTime(it.id)>=SRC_CUTOFF;}
+// 立米特同步自動建的品項（阿淵 2026-12-14 D193）：立米特寄庫有、我們庫存沒有 → 主機自動建一筆數量 0，等人確認
+const LIM_AUTO="立米特同步（自動建立）";
+function isLimAuto(it){return !!it&&it.cb===LIM_AUTO;}
 function srcLabel(it){if(!it)return"";if(isUnknownSrc(it)){const t=idTime(it.id);return"來源不明"+(t?"（"+new Date(t).toLocaleString("zh-TW",{hour12:false}).replace(/:\d\d$/,"")+" 建立，沒有紀錄是誰）":"");}if(it.cb)return"建立："+it.cb+(it.ca?"　"+it.ca:"");return"";}
 // Merge a fresh server items array with any in-flight optimistic state. Used by fbLoad, moveItems, doUpdateMeta — any path that wholesale-replaces S.items from a Firebase response.
 // Without this, a doAction still awaiting fbTxItem will briefly see its locally-bumped q flicker back to the server value, then jump to the post-tx value once the round-trip completes.
@@ -2646,6 +2649,7 @@ function renderRow(it){
     if(!pv)dot.onclick=e=>{e.stopPropagation();S.modal={t:"detail",id:it.id,edit:true};render();};
     nameWrap.appendChild(dot);
   }
+  if(isLimAuto(it))nameWrap.appendChild(h("span",{style:{fontSize:"10px",fontWeight:700,color:"#7e22ce",background:"#f3e8ff",border:"1px solid #d8b4fe",borderRadius:"6px",padding:"1px 6px",flexShrink:0,whiteSpace:"nowrap"},title:"立米特（台中）寄庫有這支、我們庫存原本沒有，主機自動建的（數量 0）。確認不是重複後，點進品項按「確認」。"},"立米特自動建"));
   if(isUnknownSrc(it))nameWrap.appendChild(h("span",{style:{fontSize:"10px",fontWeight:700,color:"#fff",background:"var(--red)",borderRadius:"6px",padding:"2px 6px",flexShrink:0,whiteSpace:"nowrap"},title:srcLabel(it)},"來源不明"));
   row.appendChild(nameWrap);
   // 叫貨標記：只用一顆小紅點（幾乎不佔寬度，不再壓縮品名）；數量也會變紅字一起提示
@@ -3067,6 +3071,7 @@ function renderDetailModal(){
     h("span",{style:{padding:"3px 10px",borderRadius:"12px",background:"#f1f5f9",color:"var(--sub)",fontSize:"12px",fontWeight:600}},it.c),
     h("span",{style:{padding:"3px 10px",borderRadius:"12px",background:it.z==="倉庫"?"#fef3c7":"#dbeafe",color:it.z==="倉庫"?"#b45309":"var(--blue)",fontSize:"12px",fontWeight:600}},it.z||"店內"),
     srcLabel(it)?h("span",{style:{padding:"3px 10px",borderRadius:"12px",background:isUnknownSrc(it)?"#fef2f2":"#f8fafc",color:isUnknownSrc(it)?"var(--red)":"var(--sub)",fontSize:"11px",fontWeight:isUnknownSrc(it)?700:500}},srcLabel(it)):null,
+    (isLimAuto(it)&&!pv)?h("button",{style:{padding:"3px 10px",borderRadius:"12px",border:"1px solid #7e22ce",background:"#fff",color:"#7e22ce",fontSize:"11px",fontWeight:700,cursor:"pointer"},onClick:async function(){if(!confirm("確認這支不是跟現有品項重複？\n（重複的話請刪掉這筆，到「立米特」分頁把它對應到原本那支）"))return;this.disabled=true;const ok=await doUpdateMeta(it.id,{cb:"立米特同步（"+S.user+" "+ts()+" 確認）"});if(ok){logActivity("確認立米特自動建",it.b+" "+it.n);showToast("✅ 已確認");}render();}},"確認（立米特自動建）"):null,
     (isUnknownSrc(it)&&!pv)?h("button",{style:{padding:"3px 10px",borderRadius:"12px",border:"1px solid var(--red)",background:"#fff",color:"var(--red)",fontSize:"11px",fontWeight:700,cursor:"pointer"},onClick:async function(){if(!confirm("確認這筆不是重複、數量也對了？\n會記成「"+S.user+" 確認」，紅色標記就會消失。"))return;this.disabled=true;const ok=await doUpdateMeta(it.id,{cb:"來源不明（"+S.user+" "+ts()+" 確認）"});if(ok){logActivity("確認來源",it.b+" "+it.n);showToast("✅ 已標記確認");}render();}},"標記為已確認"):null,
     h("span",{style:{marginLeft:"auto",padding:"4px 12px",borderRadius:"10px",background:it.q<=0?"#fef2f2":it.q<=2?"#fff7ed":"#f0f9ff",color:it.q<=0?"var(--red)":it.q<=2?"var(--orange)":"var(--blue)",fontSize:"18px",fontWeight:800}},it.q<0?"欠 "+(-it.q):"× "+it.q)
   ));
