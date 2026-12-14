@@ -4714,6 +4714,10 @@ function renderMain(){
     statsDiv.appendChild(card);
   });
   root.appendChild(statsDiv);
+  // 超賣（負庫存）警告：杰哥 2026-12-14「庫存系統要有一個負數超賣警告」。負數＝已經賣出去但庫存不夠（欠貨），一直顯示到補回 0 以上。
+  (()=>{const neg=(S.items||[]).filter(x=>(x.q||0)<0);if(!neg.length)return;const tot=neg.reduce((a,x)=>a-(x.q||0),0);
+    root.appendChild(h("div",{style:{padding:"0 16px",margin:"0 0 8px"}},h("button",{style:{width:"100%",textAlign:"left",display:"flex",alignItems:"center",gap:"8px",padding:"10px 14px",borderRadius:"10px",border:"1px solid #fca5a5",background:"#fef2f2",color:"#b91c1c",fontSize:"13px",fontWeight:800,cursor:"pointer"},onClick:()=>{S.modal={t:"neg"};render();}},
+      h("span",{style:{fontSize:"16px"}},"⚠"),h("span",{style:{flex:1}},"超賣警告："+neg.length+" 項庫存是負數（共欠 "+tot+" 個）"),h("span",{style:{fontSize:"12px",fontWeight:600}},"看清單 ›"))));})();
   // 重複健檢：不再自動跳橫幅（一直顯示會讓人緊張）。改成一顆低調小按鈕，需要時自己點開檢查。
   if(!isPreview()){
     root.appendChild(h("div",{style:{padding:"0 16px",margin:"2px 0 6px"}},
@@ -5584,6 +5588,27 @@ function renderMain(){
         h("span",{style:{width:"9px",height:"9px",borderRadius:"50%",background:"#22c55e",flexShrink:0}}),
         h("div",{style:{flex:1,minWidth:0}},h("div",{style:{fontSize:"14px",fontWeight:700,color:"var(--text)"}},p.name+(p.name===S.user?"（你）":"")+(p.role==="admin"?" ⭐":"")),h("div",{style:{fontSize:"11px",color:"var(--sub)"}},"最後動作："+(ago||"—"))) ));
     });
+    root.appendChild(h("div",{className:"modal-bg"},h("div",{className:"modal-overlay",onClick:()=>{S.modal=null;render();}}),box));
+  }
+  // 超賣清單：每項列欠幾個＋「是哪一筆把它扣成負數」（從異動紀錄找最近一筆 pq>=0→nq<0）
+  if(S.modal&&S.modal.t==="neg"){
+    const list=(S.items||[]).filter(x=>(x.q||0)<0).sort((a,b)=>(a.q||0)-(b.q||0));
+    const logs=[...(S.logs||[]),...(S.olderLogs||[])];
+    const cause=it=>logs.find(l=>l&&l.iid===it.id&&typeof l.nq==="number"&&l.nq<0&&(l.pq||0)>=0)||logs.find(l=>l&&l.iid===it.id&&typeof l.nq==="number"&&l.nq<0);
+    const box=h("div",{className:"modal-box",style:{maxWidth:"520px"}});
+    box.appendChild(h("div",{style:{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:"10px"}},
+      h("h3",{style:{fontSize:"16px",fontWeight:700,color:"#b91c1c"}},"⚠ 超賣清單（庫存負數）"),
+      h("button",{style:{background:"none",border:"none",color:"var(--sub)",cursor:"pointer",fontSize:"18px"},onClick:()=>{S.modal=null;render();}},"✕")));
+    box.appendChild(h("div",{style:{fontSize:"12px",color:"var(--sub)",marginBottom:"12px",padding:"8px 12px",background:"#fef2f2",borderRadius:"8px",lineHeight:1.6}},"共 "+list.length+" 項。負數＝已經賣出去但庫存不夠：先確認是真的欠貨（要叫貨／調貨），還是之前沒進貨入庫、數量記錯（用盤點改正）。補回 0 以上就會自動消失。"));
+    if(!list.length)box.appendChild(h("div",{style:{padding:"20px",textAlign:"center",color:"var(--sub)"}},"目前沒有超賣"));
+    list.forEach(it=>{const c=cause(it);
+      box.appendChild(h("div",{style:{padding:"8px 12px",borderBottom:"1px solid #f1f5f9",cursor:"pointer"},onClick:()=>{S.modal={t:"detail",id:it.id,back:{t:"neg"}};render();}},
+        h("div",{style:{display:"flex",alignItems:"center",gap:"6px",fontSize:"13px"}},
+          h("span",{style:{fontSize:"11px",color:gc(it.b),fontWeight:700}},it.b),
+          h("span",{style:{flex:1,color:"var(--blue)",fontWeight:600}},it.n),
+          h("span",{style:{fontSize:"10px",color:"var(--sub)"}},it.z||"店內"),
+          h("span",{style:{color:"#fff",background:"var(--red)",borderRadius:"8px",padding:"1px 8px",fontWeight:800,fontSize:"12px"}},"欠 "+(-(it.q||0)))),
+        c?h("div",{style:{fontSize:"11px",color:"var(--sub)",marginTop:"3px"}},"變負數："+(c.t||"")+" "+(c.u||"")+" "+(c.a||"")+" "+(c.d||"")+"（"+(c.pq||0)+"→"+c.nq+"）"):h("div",{style:{fontSize:"11px",color:"var(--sub)",marginTop:"3px"}},"近期紀錄找不到是哪一筆扣的")));});
     root.appendChild(h("div",{className:"modal-bg"},h("div",{className:"modal-overlay",onClick:()=>{S.modal=null;render();}}),box));
   }
   // Zero / Low stock modal
