@@ -247,6 +247,7 @@ const LOGOUT_ALL=(function(){
 function doInvLogout(reason){
   _mnInvClose();
   if(!isPreview())logActivity(reason?("登出（"+reason+"）"):"登出");
+  staffOpsLogout();S.partner=null;S.costs=null;
   goOffline();S.presence={};
   S.phase="login";S.items=null;S.modal=null;S.olderLogs=[];S._olderLoaded=false;S.search="";S.logSearch="";S.logDateFrom="";S.logDateTo="";S.logBrand="";S.logAction="";S.users=null;S.activityLog=[];S._ss=null;S._ssLoading=false;S._srLast=null;S._srLoading=false;S.role="preview";S._batchFixing=false;S._selectMode=false;S._sel=null;
   _pendingItems.clear();_pendingDeletes.clear();_pendingLogs.clear();
@@ -781,8 +782,40 @@ async function doAction(type,it,qty,note,opts){
 const PARTNER_API="https://momo-integration-production.up.railway.app";
 const PARTNER_ID="limit";
 const PARTNER_NAME="立米特";
-function partnerToken(){try{return localStorage.getItem("ya_partner_ops")||"";}catch(e){return "";}}
-function setPartnerToken(v){try{if(v)localStorage.setItem("ya_partner_ops",v);else localStorage.removeItem("ya_partner_ops");}catch(e){}}
+/* 阿淵 2026-12-14：不再貼連線碼，改成「跟員工一樣用密碼」，只開放 Allie／建杰／阿淵。
+   登入庫存系統成功時，把同一組帳密送到伺服器驗證（名單也是伺服器判斷，網頁這邊擋不住人），
+   通過拿到一把綁這個人的 token。換人登入、登出就失效 —— 店內電腦下一個人不會沿用。
+   舊的連線碼（ya_partner_ops）一律清掉：貼過的店內電腦誰登入都看得到，正是要修的問題。 */
+const PARTNER_STAFF=["Allie","建杰","阿淵"];
+function isPartnerStaff(){return PARTNER_STAFF.indexOf(S.user)>=0&&!isPreview();}
+try{localStorage.removeItem("ya_partner_ops");}catch(e){}
+function _staffOpsRaw(){try{return JSON.parse(localStorage.getItem("ya_staff_ops")||"null");}catch(e){return null;}}
+function partnerToken(){const v=_staffOpsRaw();return (v&&v.t&&v.u===S.user&&isPartnerStaff())?v.t:"";}
+function setPartnerToken(v){try{if(v)localStorage.setItem("ya_staff_ops",JSON.stringify({u:S.user,t:v}));else localStorage.removeItem("ya_staff_ops");}catch(e){}}
+let _staffOpsBusy=null;
+async function staffOpsLogin(user,pass){
+  if(PARTNER_STAFF.indexOf(user)<0||!pass){const v=_staffOpsRaw();if(v&&v.u!==user)setPartnerToken("");return {ok:false,error:"這個帳號沒有開放看立米特"};}
+  const v=_staffOpsRaw();if(v&&v.u===user&&v.t)return {ok:true,token:v.t};
+  if(_staffOpsBusy)return _staffOpsBusy;
+  _staffOpsBusy=(async()=>{
+    try{
+      const r=await fetch(PARTNER_API+"/api/ya/staff-ops/login",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({user:user,password:pass})});
+      const j=await r.json().catch(()=>({ok:false,error:"回應不是 JSON"}));
+      if(j.ok&&j.token){
+        try{localStorage.setItem("ya_staff_ops",JSON.stringify({u:user,t:j.token}));}catch(e){}
+        if(S.user===user&&S.phase==="ready"){S.partner=null;S.costs=null;render();}
+      }
+      return j;
+    }catch(e){return {ok:false,error:"連不上伺服器（"+e.message+"）"};}
+    finally{_staffOpsBusy=null;}
+  })();
+  return _staffOpsBusy;
+}
+function staffOpsLogout(){
+  const v=_staffOpsRaw();if(!v)return;
+  try{localStorage.removeItem("ya_staff_ops");}catch(e){}
+  if(v.t)fetch(PARTNER_API+"/api/ya/staff-ops/logout",{method:"POST",headers:{"x-partner-ops":v.t}}).catch(()=>{});
+}
 async function partnerApi(path,opts){
   const o=opts||{};
   try{
@@ -792,7 +825,13 @@ async function partnerApi(path,opts){
       body:o.body?JSON.stringify(o.body):undefined
     });
     const j=await r.json().catch(()=>({ok:false,error:"回應不是 JSON"}));
-    if(r.status===401)return {ok:false,error:"連線碼不對或已更換，請重新輸入",badToken:true};
+    if(r.status===401){
+      // token 過期或密碼改過 → 用這台記住的密碼自動重新驗證一次，再重送
+      setPartnerToken("");
+      let saved="";try{if(localStorage.getItem("inv_user")===S.user)saved=localStorage.getItem("inv_pass")||"";}catch(e){}
+      if(!o._retried&&saved){const lr=await staffOpsLogin(S.user,saved);if(lr&&lr.ok)return partnerApi(path,{...o,_retried:true});}
+      return {ok:false,error:"驗證已過期，請重新輸入密碼",badToken:true};
+    }
     return j;
   }catch(e){return {ok:false,error:"連不上伺服器（"+e.message+"）"};}
 }
@@ -802,9 +841,9 @@ async function partnerApi(path,opts){
    成本價與「給立米特的調貨價」放在我們自己的私有伺服器，
    只有**貼過老闆連線碼的裝置**抓得到。工讀生那台沒貼過＝真的拿不到資料。
    用的是跟立米特分頁同一把碼（杰哥說鑰匙太多，不再多發一組）。 */
-function costOf(it){ const v=it&&S.costs&&S.costs[it.id]; return (v&&v.cost!=null)?v.cost:null; }
+function costOf(it){ if(!canSeeCost())return null; const v=it&&S.costs&&S.costs[it.id]; return (v&&v.cost!=null)?v.cost:null; }
 // 調貨價沒填就退回成本價（杰哥：「調貨給他們的價錢也不一定是店內成本價」，但多數時候一樣）
-function tpriceOf(it){ const v=it&&S.costs&&S.costs[it.id]; if(v&&v.tprice!=null)return v.tprice; return costOf(it); }
+function tpriceOf(it){ if(!canSeeCost())return null; const v=it&&S.costs&&S.costs[it.id]; if(v&&v.tprice!=null)return v.tprice; return costOf(it); }
 function canSeeCost(){ return !!partnerToken() && !isPreview(); }
 /* ── 建議售價（杰哥 2026-09-30：「希望能方便看到商品的建議售價」）──
    庫存裡手填售價的只有 5 件，所以主要來源是價目表（ya-pricelist，同一個 Firebase 的 /pricelist/products，
@@ -1070,19 +1109,27 @@ async function partnerResolveShortage(e,asSale){
 }
 
 function renderPartnerTab(content){
-  // 還沒設定連線碼 —— 每台裝置輸入一次就好
+  // 還沒開通 —— 只有 Allie／建杰／阿淵，用自己的庫存系統密碼（阿淵 2026-12-14）
   if(!partnerToken()){
     const c=h("div",{className:"card",style:{padding:"16px"}});
     c.appendChild(h("div",{style:{fontSize:"15px",fontWeight:700,marginBottom:"6px"}},"🤝 "+PARTNER_NAME));
+    if(!isPartnerStaff()){
+      c.appendChild(h("div",{style:{fontSize:"13px",color:"var(--sub)",lineHeight:1.7}},PARTNER_NAME+"的庫存與帳務只開放 "+PARTNER_STAFF.join("、")+" 查看。"));
+      content.appendChild(c);return;
+    }
     c.appendChild(h("div",{style:{fontSize:"12px",color:"var(--sub)",lineHeight:1.7,marginBottom:"12px"}},
-      "他們的庫存放在我們自己的伺服器（不在這個資料庫裡），要先輸入一次連線碼才看得到。這台裝置輸入過就會記住。"));
-    const inp=h("input",{className:"ipt",placeholder:"貼上連線碼",style:{marginBottom:"10px"}});
-    const btn=h("button",{style:{width:"100%",padding:"12px",borderRadius:"10px",border:"none",background:"var(--blue)",color:"#fff",fontSize:"14px",fontWeight:700,cursor:"pointer"}},"連線");
+      "請再輸入一次你登入庫存系統的密碼（"+S.user+"），驗證後就能看。"));
+    const inp=h("input",{className:"ipt",type:"password",placeholder:"你的密碼",autocomplete:"current-password",style:{marginBottom:"10px"}});
+    const btn=h("button",{style:{width:"100%",padding:"12px",borderRadius:"10px",border:"none",background:"var(--blue)",color:"#fff",fontSize:"14px",fontWeight:700,cursor:"pointer"}},"驗證");
     btn.onclick=async()=>{
-      const v=inp.value.trim();if(!v){showToast("請先貼上連線碼");return;}
-      setPartnerToken(v);S.partner=null;await loadPartner(true);
-      if(S.partner&&S.partner.badToken){setPartnerToken("");showToast("⚠ 連線碼不對");render();}
+      const v=inp.value;if(!v){showToast("請輸入密碼");return;}
+      btn.disabled=true;btn.textContent="驗證中…";
+      const r=await staffOpsLogin(S.user,v);
+      btn.disabled=false;btn.textContent="驗證";
+      if(!r||!r.ok){showToast("⚠ "+((r&&r.error)||"驗證失敗"));return;}
+      S.partner=null;S.costs=null;render();
     };
+    inp.addEventListener("keydown",ev=>{if(ev.key==="Enter")btn.click();});
     c.appendChild(inp);c.appendChild(btn);content.appendChild(c);return;
   }
   const P=S.partner||{};
@@ -1091,7 +1138,7 @@ function renderPartnerTab(content){
     const e=h("div",{className:"card",style:{padding:"16px"}});
     e.appendChild(h("div",{style:{fontSize:"13px",color:"var(--red)",fontWeight:600,marginBottom:"10px"}},"⚠ "+P.err));
     e.appendChild(h("button",{style:{padding:"9px 14px",borderRadius:"9px",border:"1px solid var(--border)",background:"#fff",fontSize:"13px",fontWeight:600,cursor:"pointer",marginRight:"8px"},onClick:()=>loadPartner(true)},"重試"));
-    e.appendChild(h("button",{style:{padding:"9px 14px",borderRadius:"9px",border:"1px solid var(--border)",background:"#fff",fontSize:"13px",fontWeight:600,cursor:"pointer"},onClick:()=>{setPartnerToken("");S.partner=null;render();}},"重新輸入連線碼"));
+    e.appendChild(h("button",{style:{padding:"9px 14px",borderRadius:"9px",border:"1px solid var(--border)",background:"#fff",fontSize:"13px",fontWeight:600,cursor:"pointer"},onClick:()=>{setPartnerToken("");S.partner=null;S.costs=null;render();}},"重新驗證密碼"));
     content.appendChild(e);return;
   }
   if(!P.state){content.appendChild(h("div",{style:{textAlign:"center",padding:"40px",color:"var(--sub)",fontSize:"13px"}},"⏳ 讀取"+PARTNER_NAME+"的庫存…"));return;}
@@ -2527,6 +2574,7 @@ function renderLogin(){
     S.users=users;
     try{localStorage.setItem("inv_user",pickedUser);localStorage.setItem("inv_pass",enteredPass);localStorage.setItem("inv_login_day",_mnToday());}catch(e){}
     try{LOGOUT_ALL.markLogin();}catch(e){}
+    staffOpsLogin(pickedUser,enteredPass);   // 立米特／進價開通（只有名單內的人會成功），不擋登入
     _mnPrompted=false;
     this.textContent="連線中…";
     logActivity("登入");
@@ -3315,11 +3363,11 @@ function renderDetailModal(){
     if(canSeeCost()){
       const cw=h("div",{style:{marginBottom:"14px",padding:"10px",border:"1px solid #fdba74",background:"#fff7ed",borderRadius:"10px"}});
       cw.appendChild(h("div",{style:{fontSize:"12px",fontWeight:700,color:"#9a3412",marginBottom:"2px"}},"🔒 成本價 / 給立米特的價"));
-      cw.appendChild(h("div",{style:{fontSize:"10.5px",color:"#9a3412",marginBottom:"6px",lineHeight:1.6}},"這兩個數字存在我們自己的伺服器，不在庫存資料庫裡。沒有連線碼的裝置看不到這一塊。"));
+      cw.appendChild(h("div",{style:{fontSize:"10.5px",color:"#9a3412",marginBottom:"6px",lineHeight:1.6}},"這兩個數字存在我們自己的伺服器，不在庫存資料庫裡。只有 Allie、建杰、阿淵 看得到這一塊。"));
       cw.appendChild(h("div",{style:{display:"flex",gap:"6px"}},costI,tprI));
       box.appendChild(cw);
     }else{
-      box.appendChild(h("div",{style:{marginBottom:"14px",padding:"9px 11px",background:"#f8fafc",borderRadius:"10px",fontSize:"11px",color:"var(--sub)",lineHeight:1.6}},"🔒 成本價需要老闆的連線碼才看得到（在「立米特」分頁貼過就會記住）。"));
+      box.appendChild(h("div",{style:{marginBottom:"14px",padding:"9px 11px",background:"#f8fafc",borderRadius:"10px",fontSize:"11px",color:"var(--sub)",lineHeight:1.6}},"🔒 成本價只有 Allie、建杰、阿淵 看得到。"));
     }
     // Track initial values so 取消 can warn before discarding unsaved edits. Without this an accidental tap on 取消 silently throws away description rewrites — particularly painful since the modal is wide and the button is close to the right edge.
     const _initN=it.n,_initB=it.b,_initC=it.c,_initZ=origZ,_initImg=it.img||"",_initDsc=it.dsc||"",_initRp=(it.rp!==undefined&&it.rp!==null&&it.rp!=='')?String(it.rp):"",_initCost=(it.cost!=null&&it.cost!=='')?String(it.cost):"",_initPrice=(it.price!=null&&it.price!=='')?String(it.price):"",_initSku=it.sku||"";
@@ -5055,7 +5103,7 @@ function renderMain(){
           vc.appendChild(h("div",{style:{fontSize:"10px",color:"var(--sub)",marginTop:"8px"}},"已填成本 "+nCost+" 項、售價 "+nPrice+" 項；沒填的不列入計算（去商品編輯裡補）"));
         }else{
           vc.appendChild(h("div",{style:{display:"grid",gridTemplateColumns:"1fr",gap:"8px"}},cell("零售總值",tretail,"var(--blue)")));
-          vc.appendChild(h("div",{style:{fontSize:"10px",color:"var(--sub)",marginTop:"8px"}},"🔒 庫存總成本與毛利需要老闆的連線碼才看得到"));
+          vc.appendChild(h("div",{style:{fontSize:"10px",color:"var(--sub)",marginTop:"8px"}},"🔒 庫存總成本與毛利只有 Allie、建杰、阿淵 看得到"));
         }
         content.appendChild(vc);
       }
@@ -5726,6 +5774,7 @@ async function tryAutoLogin(){
   if(pwIsLegacy(rec))pwUpgrade(u,rec,p);
   if(S.phase==="ready")return;  // 使用者在這段等待中已手動登入完成，不要重跑一次
   S.user=u;S.role=rec.role||"user";S.users=users;
+  staffOpsLogin(u,p);
   _mnPrompted=false;
   logActivity("登入（自動）");
   await postLogin();
