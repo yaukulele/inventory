@@ -1109,6 +1109,20 @@ async function partnerResolveShortage(e,asSale){
 }
 
 function renderPartnerTab(content){
+  // 立米特自動建、我們自己 0 的品項（D254）：從倉庫分頁搬來這裡，確認不是重複後按「確認」才回到倉庫清單
+  (()=>{const L=(S.items||[]).filter(x=>isLimAuto(x)&&(x.q||0)<=0);if(!L.length)return;
+    const open=!!S.limAutoOpen;
+    const box=h("div",{className:"card",style:{padding:"12px 14px",marginBottom:"12px",border:"1px solid #d8b4fe",background:"#faf5ff"}});
+    box.appendChild(h("button",{style:{width:"100%",display:"flex",alignItems:"center",gap:"8px",background:"none",border:"none",padding:0,cursor:"pointer",textAlign:"left"},onClick:()=>{S.limAutoOpen=!open;render();}},
+      h("span",{style:{fontSize:"14px",fontWeight:800,color:"#7e22ce",flex:1}},"立米特自動建立待確認（"+L.length+"）"),
+      h("span",{style:{fontSize:"12px",color:"#7e22ce",fontWeight:600}},open?"收合 ▲":"展開 ▼")));
+    box.appendChild(h("div",{style:{fontSize:"12px",color:"var(--sub)",lineHeight:1.6,marginTop:"4px"}},"立米特寄庫有、我們自己店內和倉庫都是 0 的品項。這些是我們自己的庫存品項（不是立米特帳務），大家都看得到。點品名可以看詳細並按「確認」；我們自己有貨後會自動回到店內／倉庫清單。"));
+    if(open){const byB=Object.create(null);L.forEach(x=>{const b=x.b||"其他";(byB[b]=byB[b]||[]).push(x);});
+      Object.keys(byB).sort().forEach(b=>{box.appendChild(h("div",{style:{fontSize:"12px",fontWeight:700,color:"#6b21a8",margin:"10px 0 4px"}},b+"（"+byB[b].length+"）"));
+        byB[b].forEach(x=>{box.appendChild(h("div",{style:{display:"flex",alignItems:"center",gap:"8px",padding:"7px 8px",borderRadius:"8px",background:"#fff",border:"1px solid #ede9fe",marginBottom:"4px",cursor:"pointer"},onClick:()=>{S.modal={t:"detail",id:x.id};render();}},
+          h("span",{style:{flex:1,minWidth:0,fontSize:"13px",fontWeight:600,overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap"}},x.n||""),
+          h("span",{style:{fontSize:"11px",color:"var(--sub)",whiteSpace:"nowrap"}},(x.c||"")+"・"+(x.ca||"").slice(0,10))));});});}
+    content.appendChild(box);})();
   // 還沒開通 —— 只有 Allie／建杰／阿淵，用自己的庫存系統密碼（阿淵 2026-12-14）
   if(!partnerToken()){
     const c=h("div",{className:"card",style:{padding:"16px"}});
@@ -4673,11 +4687,13 @@ function zoneCounts(it){const z=it.z||"店內";const own=it._ghost?0:(it.q||0);
   const other=it._ghost?(it._oq||0):zoneSibs(it).reduce((s,x)=>s+(x.q||0),0);const s=(z==="倉庫"?other:own),w=(z==="倉庫"?own:other);return{s,w,t:s+w};}
 function renderMain(){
   const items=S.items||[];const zone=S.tab==="warehouse"?"倉庫":"店內";
-  let fil=items.filter(x=>(x.z||"店內")===zone);
+  // 杰哥 2026-12-23（D254）：立米特自動建、我們自己 0 的品項不放店內／倉庫，集中到「立米特」分頁
+  const _limOnly=x=>isLimAuto(x)&&(x.q||0)<=0;
+  let fil=items.filter(x=>(x.z||"店內")===zone&&!_limOnly(x));
   // 另一區才有、這區沒有的商品也列出來（灰色「只在倉庫／只在店內」，不能在這裡加減）
   // 杰哥：倉庫頁不列「只在店內」的，只有店內頁會拉倉庫的進來
   if(!S._selectMode&&zone==="店內"){const otherZ="倉庫";
-    items.forEach(x=>{if(!x||(x.z||"店內")!==otherZ)return;if(zoneSibs(x).length)return;fil.push({...x,z:zone,q:0,_ghost:true,_gz:otherZ,_oq:x.q||0});});}
+    items.forEach(x=>{if(!x||(x.z||"店內")!==otherZ)return;if(_limOnly(x))return;if(zoneSibs(x).length)return;fil.push({...x,z:zone,q:0,_ghost:true,_gz:otherZ,_oq:x.q||0});});}
   if(!S.showZero)fil=fil.filter(x=>zoneCounts(x).t!==0);
   if(S.search){const terms=S.search.toLowerCase().split(/\s+/).filter(Boolean);fil=fil.filter(x=>_searchHit(x,terms));}
   // Object.create(null) so that user-controlled brand/cat strings like "__proto__" can't poison the prototype chain — defense in depth even though isReservedKey blocks at input.
@@ -4922,6 +4938,8 @@ function renderMain(){
         const otherIcon=zone==="店內"?"🏭":"🏪";
         empty.appendChild(h("button",{style:{marginTop:"14px",padding:"10px 18px",borderRadius:"10px",border:"1.5px solid var(--blue)",background:"var(--blue-light)",color:"var(--blue)",fontSize:"13px",fontWeight:700,cursor:"pointer"},onClick:()=>{S.tab=otherTab;S._skipScrollRestore=true;render();}},otherIcon+" "+otherZone+"有 "+otherZoneMatches+" 項 → 切過去看"));
       }
+      if(S.search){const _t=S.search.toLowerCase().split(/\s+/).filter(Boolean);const nL=items.filter(x=>isLimAuto(x)&&(x.q||0)<=0&&_searchHit(x,_t)).length;
+        if(nL)empty.appendChild(h("button",{style:{display:"block",margin:"14px auto 0",padding:"10px 18px",borderRadius:"10px",border:"1.5px solid #7e22ce",background:"#faf5ff",color:"#7e22ce",fontSize:"13px",fontWeight:700,cursor:"pointer"},onClick:()=>{S.tab="partner";S.limAutoOpen=true;S._skipScrollRestore=true;render();}},"在「立米特」分頁有 "+nL+" 筆（立米特自動建立）→"));}
       if(S.search){
         const clearBtn=h("button",{style:{marginTop:"8px",padding:"8px 20px",borderRadius:"10px",border:"1px solid var(--border)",background:"#fff",color:"var(--blue)",fontSize:"13px",fontWeight:600,cursor:"pointer"},onClick:()=>{if(_searchTimer){clearTimeout(_searchTimer);_searchTimer=null;}S.search="";render();}},"✕ 清除搜尋");
         empty.appendChild(clearBtn);
