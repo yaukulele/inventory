@@ -1075,7 +1075,7 @@ function ibLineState2(l){
     const same=ibFindSame(l.nb,l.nn);if(same)return {s:"todo",why:"庫存已經有「"+same.b+" "+same.n+"」，請改成直接進貨",same};
     return {s:"ok"};
   }
-  return {s:"todo",why:(l.conf==="low"?"不確定是哪一個，請挑對":"請選：對到哪個品項／新增品項／不進")};
+  return {s:"todo",why:(l.conf==="low"?"不確定是哪一個，請挑對":"庫存找不到這個品項")};
 }
 function ibSet(bid,lk,patch){return dbIB.child(bid+"/lines/"+lk).update(patch).catch(e=>{console.error(e);showToast("⚠ 存檔失敗，請重試");});}
 
@@ -1083,8 +1083,7 @@ function renderInboundTab(content){
   ibEnsure();
   const all=Object.entries(S.inbound||{}).filter(([k,b])=>b&&typeof b==="object").sort((a,b)=>{
     const oa=a[1].status==="open"?0:1,ob=b[1].status==="open"?0:1;return oa-ob||(a[0]<b[0]?1:-1);});
-  content.appendChild(h("div",{style:{fontSize:"12px",color:"var(--sub)",lineHeight:1.7,padding:"10px 12px",background:"#f8fafc",border:"1px solid var(--border)",borderRadius:"10px",marginBottom:"12px"}},
-    "店員在 LINE 進貨群組傳進貨單照片，這裡會自動整理（同一天＋同廠商併一批）。核對每一行：品項對不對、數量對不對、對不到的要不要新增，全部處理好按「確認進貨」才會加進庫存。"));
+  content.appendChild(h("div",{style:{fontSize:"11px",color:"var(--sub)",padding:"0 4px 8px"}},"LINE 進貨群組傳的單會自動排進來。橘點的按「處理」，都綠了按「確認進貨」。"));
   if(S.inbound==null){content.appendChild(h("div",{style:{padding:"30px",textAlign:"center",color:"var(--sub)"}},"讀取中…"));return;}
   if(!all.length){content.appendChild(h("div",{style:{padding:"30px",textAlign:"center",color:"var(--sub)"}},"最近沒有進貨單"));return;}
   let shownClosed=0;
@@ -1101,30 +1100,33 @@ function renderInboundBatch(bid,b,all){
   const slips=Object.entries(b.slips||{}).filter(([k,s])=>s&&typeof s==="object").sort((a,c)=>(a[1].at||0)-(c[1].at||0));
   const st=lines.map(ibLineState);
   const todo=st.filter(x=>x.s==="todo").length,toIn=lines.filter((l,i)=>st[i].s==="ok");
-  const card=h("div",{className:"ib-card",style:{border:"1.5px solid "+(open?(todo?"#f59e0b":"#22c55e"):"var(--border)"),borderRadius:"12px",background:"#fff",marginBottom:"14px",overflow:"hidden"}});
-  const stLbl=open?(todo?todo+" 項要處理":"可以確認"):b.status==="done"?"已進庫存（"+(b.doneBy||"")+" "+(b.doneAt||"")+"）":"已作廢";
-  card.appendChild(h("div",{style:{padding:"12px 14px",background:open?(todo?"#fffbeb":"#f0fdf4"):"#f8fafc",borderBottom:"1px solid var(--border)",display:"flex",alignItems:"center",gap:"8px",flexWrap:"wrap"}},
-    h("div",{style:{flex:1,minWidth:"160px"}},
-      h("div",{style:{fontSize:"15px",fontWeight:800}},(b.date||"")+" 第 "+(b.no||"?")+" 批　"+(b.vendor||"廠商沒讀到")),
-      h("div",{style:{fontSize:"12px",color:"var(--sub)",marginTop:"2px"}},slips.length+" 張單・"+lines.length+" 項・共 "+lines.reduce((s,l)=>s+(l.act==="skip"?0:(l.qty||0)),0)+" 件")),
+  const card=h("div",{className:"ib-card",style:{border:"1.5px solid "+(open?(todo?"#f59e0b":"#22c55e"):"var(--border)"),borderRadius:"12px",background:"#fff",marginBottom:"10px",overflow:"hidden"}});
+  if(!S.ibBatchOpen)S.ibBatchOpen={};
+  const showBody=open||!!S.ibBatchOpen[bid];
+  const stLbl=open?(todo?todo+" 項要處理":"可以確認"):b.status==="done"?"已進庫存 "+(b.doneBy||""):"已作廢";
+  card.appendChild(h("div",{style:{padding:"9px 12px",background:open?(todo?"#fffbeb":"#f0fdf4"):"#f8fafc",borderBottom:showBody?"1px solid var(--border)":"none",display:"flex",alignItems:"center",gap:"8px",cursor:open?"default":"pointer"},onClick:()=>{if(open)return;S.ibBatchOpen[bid]=!S.ibBatchOpen[bid];render();}},
+    h("div",{style:{flex:1,minWidth:0}},
+      h("div",{style:{fontSize:"14px",fontWeight:800,overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap"}},(b.date||"").slice(5)+" 第"+(b.no||"?")+"批 "+(b.vendor||"廠商沒讀到")),
+      h("div",{style:{fontSize:"11px",color:"var(--sub)"}},slips.length+" 張單・"+lines.length+" 項・"+lines.reduce((s,l)=>s+(l.act==="skip"?0:(l.qty||0)),0)+" 件")),
     h("span",{style:{fontSize:"12px",fontWeight:700,padding:"4px 10px",borderRadius:"999px",background:open?(todo?"#fde68a":"#bbf7d0"):"#e2e8f0",color:open?(todo?"#92400e":"#166534"):"#475569"}},stLbl)));
+  if(!showBody)return card;
   // 單據（照片）
-  const sw=h("div",{style:{display:"flex",gap:"8px",flexWrap:"wrap",padding:"10px 14px",borderBottom:"1px solid #f1f5f9"}});
+  const sw=h("div",{style:{display:"flex",gap:"6px",flexWrap:"wrap",padding:"6px 12px",borderBottom:"1px solid #f1f5f9"}});
   slips.forEach(([sid,s],i)=>{
-    const btn=h("button",{style:{padding:"6px 10px",borderRadius:"8px",border:"1px solid var(--border)",background:"#fff",fontSize:"12px",cursor:"pointer",textAlign:"left"},onClick:()=>{S.modal={t:"ibph",pid:s.ph,title:"第 "+(i+1)+" 張單 "+(s.no||"")+(s.page?"（"+s.page+"）":"")};render();}},
-      "📄 第 "+(i+1)+" 張"+(s.no?" "+s.no:"")+(s.page?" "+s.page:""),h("div",{style:{fontSize:"10px",color:"var(--sub)"}},(s.by||"")+" "+(s.at?new Date(s.at).toTimeString().slice(0,5):"")));
+    const btn=h("button",{title:(s.by||"")+" "+(s.at?new Date(s.at).toTimeString().slice(0,5):""),style:{padding:"3px 8px",borderRadius:"6px",border:"1px solid var(--border)",background:"#fff",fontSize:"11px",cursor:"pointer"},onClick:()=>{S.modal={t:"ibph",pid:s.ph,title:"第 "+(i+1)+" 張單 "+(s.no||"")+(s.page?"（"+s.page+"）":"")};render();}},
+      "📄 單"+(i+1)+(s.page?" "+s.page:""));
     sw.appendChild(btn);
-    if(open&&!isPreview())sw.appendChild(h("button",{title:"這張單移到別批",style:{padding:"6px 8px",borderRadius:"8px",border:"1px dashed var(--border)",background:"#fff",fontSize:"11px",color:"var(--sub)",cursor:"pointer"},onClick:()=>ibMoveSlip(bid,sid,all)},"移到別批"));
+    if(open&&!isPreview())sw.appendChild(h("button",{title:"這張單移到別批",style:{padding:"3px 6px",borderRadius:"6px",border:"1px dashed var(--border)",background:"#fff",fontSize:"10px",color:"var(--sub)",cursor:"pointer"},onClick:()=>ibMoveSlip(bid,sid,all)},"移到別批"));
   });
   card.appendChild(sw);
   // 每一行
   lines.forEach((l,i)=>card.appendChild(renderInboundLine(bid,b,l,st[i],open)));
   if(open&&!isPreview()){
-    const foot=h("div",{style:{display:"flex",gap:"8px",padding:"12px 14px",background:"#f8fafc",borderTop:"1px solid var(--border)"}});
-    foot.appendChild(h("button",{style:{padding:"11px 14px",borderRadius:"10px",border:"1px solid #fca5a5",background:"#fff",color:"var(--red)",fontSize:"13px",fontWeight:600,cursor:"pointer"},onClick:async()=>{
+    const foot=h("div",{style:{display:"flex",gap:"8px",padding:"8px 12px",background:"#f8fafc",borderTop:"1px solid var(--border)"}});
+    foot.appendChild(h("button",{style:{padding:"9px 12px",borderRadius:"10px",border:"1px solid #fca5a5",background:"#fff",color:"var(--red)",fontSize:"13px",fontWeight:600,cursor:"pointer"},onClick:async()=>{
       if(!confirm("整批作廢？庫存不會動，這批的單會留著紀錄。（重複傳的、傳錯的才作廢）"))return;
       await dbIB.child(bid).update({status:"void",voidBy:S.user||"",voidAt:ts()});showToast("已作廢");}},"作廢這批"));
-    const cb=h("button",{style:{flex:1,padding:"11px",borderRadius:"10px",border:"none",background:todo?"#cbd5e1":"var(--green)",color:"#fff",fontSize:"14px",fontWeight:800,cursor:todo?"not-allowed":"pointer"},onClick:()=>{if(!todo)ibConfirm(bid);else showToast("還有 "+todo+" 項要處理（黃色的）");}},
+    const cb=h("button",{style:{flex:1,padding:"9px",borderRadius:"10px",border:"none",background:todo?"#cbd5e1":"var(--green)",color:"#fff",fontSize:"14px",fontWeight:800,cursor:todo?"not-allowed":"pointer"},onClick:()=>{if(!todo)ibConfirm(bid);else showToast("還有 "+todo+" 項要處理（黃色的）");}},
       todo?"還有 "+todo+" 項要處理":"確認進貨（"+toIn.length+" 項 共 "+toIn.reduce((s,l)=>s+(l.qty||0),0)+" 件）");
     if(todo)cb.disabled=false;
     foot.appendChild(cb);
@@ -1135,75 +1137,86 @@ function renderInboundBatch(bid,b,all){
 
 function renderInboundLine(bid,b,l,st,open){
   const edit=open&&!isPreview()&&!l.done;
-  const bg=st.s==="done"?"#f0fdf4":st.s==="skip"?"#f8fafc":st.s==="todo"?"#fffbeb":"#fff";
-  const row=h("div",{style:{padding:"10px 14px",borderBottom:"1px solid #f1f5f9",background:bg}});
-  row.appendChild(h("div",{style:{fontSize:"11px",color:"var(--sub)",marginBottom:"4px"}},"單上："+(l.raw||l.model||"")));
-  const top=h("div",{style:{display:"flex",alignItems:"center",gap:"8px",flexWrap:"wrap"}});
-  // 對到的品項
+  const key=bid+"|"+l.k;
+  if(!S.ibOpen)S.ibOpen={};
+  const ex=edit&&!!S.ibOpen[key];
+  const toggle=()=>{S.ibOpen[key]=!S.ibOpen[key];render();};
   const it=l.iid&&(S.items||[]).find(x=>x.id===l.iid);
-  let what;
-  if(l.act==="skip")what=h("span",{style:{fontSize:"13px",color:"var(--sub)",textDecoration:"line-through"}},(it?it.b+" "+it.n:l.model||l.raw)+"（不進）");
-  else if(l.act==="new")what=h("span",{style:{fontSize:"13px",fontWeight:700,color:"#7e22ce"}},"＋ 新增品項");
-  else if(it)what=h("span",{style:{fontSize:"14px",fontWeight:700}},it.b+" "+it.n,h("span",{style:{fontSize:"11px",fontWeight:500,color:"var(--sub)",marginLeft:"6px"}},(it.c||"")+"・"+(it.z||"店內")+"・現在 "+(it.q||0)));
-  else what=h("span",{style:{fontSize:"13px",fontWeight:700,color:"#b45309"}},"還沒對到品項");
-  top.appendChild(h("div",{style:{flex:1,minWidth:"150px"}},what));
-  // 數量
-  if(edit){
-    const qi=h("input",{type:"number",min:"0",inputmode:"numeric",className:"ipt",style:{width:"74px",padding:"6px 8px",fontSize:"15px",fontWeight:700,textAlign:"center"}});
-    qi.value=l.qty||0;qi.onchange=()=>{const v=Math.max(0,parseInt(qi.value,10)||0);ibSet(bid,l.k,{qty:v});};
-    top.appendChild(h("span",{style:{fontSize:"12px",color:"var(--sub)"}},"數量"));top.appendChild(qi);
-  }else top.appendChild(h("span",{style:{fontSize:"15px",fontWeight:800}},"×"+(l.qty||0)+(l.done?" ✓":"")));
-  row.appendChild(top);
-  // 提醒
-  // 店員挑過品項後，「不確定／沒有這個品項」那類提醒就不用再顯示
-  // 店員挑過品項後，「不確定」那類提醒就不用再顯示；系統自己算的原因放最前面，重複的不顯示
-  let flags=(l.flags||[]).filter(f=>!((l.conf==="picked"||l.act==="new")&&ibIsMatchFlag(f)));
-  if(st.s==="todo"&&st.why){flags=flags.filter(f=>!(/不確定|請挑/.test(f)&&/挑/.test(st.why)));flags.unshift(st.why);}
+  const wrap=h("div",{style:{borderBottom:"1px solid #f1f5f9",background:ex?"#fafafa":"#fff"}});
+  const row=h("div",{className:"row",style:{borderBottom:"none",cursor:edit?"pointer":"default"}});
+  if(edit)row.onclick=toggle;
+  // 左邊小圓點：綠＝可以進、橘＝要處理、灰＝不進、勾＝已進
+  const dotC=st.s==="done"?"var(--green)":st.s==="skip"?"#cbd5e1":st.s==="todo"?"#f59e0b":"var(--green)";
+  row.appendChild(h("span",{style:{width:"8px",height:"8px",borderRadius:"50%",background:dotC,flexShrink:0,margin:"0 4px 0 2px"}}));
+  // 品名＋一行小字
+  let nm,sub,subC="var(--sub)";
+  if(l.act==="new"){nm=(l.nb||"")+" "+(l.nn||l.model||"");sub="新增品項・"+(l.nc||"分類未填")+"・"+(l.nz||"店內");subC="#7e22ce";}
+  else if(it){nm=it.n;sub=it.b+" / "+(it.c||"")+"・現在 "+(it.q||0);}
+  else{nm=l.raw||l.model||"";sub="單上的字，庫存找不到";}
+  if(l.act==="skip")sub="不進";
+  if(st.s==="todo"&&st.why){sub=st.why;subC="#b45309";}
+  row.appendChild(h("div",{style:{flex:1,minWidth:0,overflow:"hidden"}},
+    h("div",{style:{fontSize:"14px",fontWeight:500,color:l.act==="skip"?"var(--sub)":"var(--text)",textDecoration:l.act==="skip"?"line-through":"none",overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap"},title:l.raw||""},nm),
+    h("div",{style:{fontSize:"11px",color:subC,fontWeight:subC==="var(--sub)"?400:700,overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap"}},sub)));
+  // 要處理的行：右邊多一顆按鈕
+  if(edit&&st.s==="todo")row.appendChild(h("button",{style:{flexShrink:0,padding:"5px 10px",borderRadius:"8px",border:"1px solid #f59e0b",background:ex?"#f59e0b":"#fffbeb",color:ex?"#fff":"#b45309",fontSize:"12px",fontWeight:700,cursor:"pointer"},onClick:e=>{e.stopPropagation();toggle();}},ex?"收起":"處理"));
+  // 數量（右邊）
+  const qOk=st.s!=="todo"||!(l.qty>0)?null:true;
+  row.appendChild(h("span",{style:{minWidth:"34px",padding:"2px 6px",borderRadius:"8px",background:st.s==="done"?"#f0fdf4":l.act==="skip"?"#f1f5f9":"#f0f9ff",color:l.act==="skip"?"var(--sub)":st.s==="done"?"var(--green)":"var(--text)",fontWeight:700,fontSize:"14px",textAlign:"center",display:"inline-block",flexShrink:0}},"+"+(l.qty||0)+(l.done?" ✓":"")));
+  wrap.appendChild(row);
+  if(!ex)return wrap;
+  // ── 點開後 ──
+  const pn=h("div",{style:{padding:"4px 12px 12px 26px"}});
+  pn.appendChild(h("div",{style:{fontSize:"11px",color:"var(--sub)",marginBottom:"6px"}},"單上寫："+(l.raw||l.model||"")));
+  let flags=(l.flags||[]).filter(f=>!((l.conf==="picked"||l.act==="new")&&ibIsMatchFlag(f))).filter(f=>!/不確定|請挑|沒有這個品項/.test(f));
   if(l.ack)flags=flags.filter(f=>!ibWarnFlags(l).includes(f));
-  if(flags.length&&!l.done)row.appendChild(h("div",{style:{fontSize:"12px",color:st.s==="todo"?"#b45309":"#92400e",marginTop:"5px",lineHeight:1.5}},"⚠ "+[...new Set(flags)].join("；")));
-  if(!edit)return row;
-  // 候選（不確定時）
+  if(flags.length)pn.appendChild(h("div",{style:{fontSize:"12px",color:"#b45309",marginBottom:"6px",lineHeight:1.5}},"⚠ "+[...new Set(flags)].join("；")));
+  const sb=(lbl,on,fn,col)=>h("button",{style:{padding:"6px 10px",borderRadius:"8px",border:"1px solid "+(on?col:"var(--border)"),background:on?col:"#fff",color:on?"#fff":"var(--text)",fontSize:"12px",fontWeight:600,cursor:"pointer"},onClick:fn},lbl);
+  const pick=()=>{S.modal={t:"plink",pn:l.raw||l.model,kw:l.model||"",onPick:async x=>{if(!x)return;await ibSet(bid,l.k,{act:"in",iid:x.id,conf:"picked",pickedBy:S.user||""});S.ibOpen[key]=false;S.modal=null;render();}};render();};
+  const bw=h("div",{style:{display:"flex",gap:"6px",flexWrap:"wrap",alignItems:"center"}});
+  // 不確定：先列候選
   const alts=[l.iid,...(l.alts||[])].filter((x,i,a)=>x&&a.indexOf(x)===i).map(id=>(S.items||[]).find(x=>x.id===id)).filter(Boolean);
   if(l.conf==="low"&&l.act!=="in"&&alts.length){
-    const aw=h("div",{style:{display:"flex",gap:"6px",flexWrap:"wrap",marginTop:"6px"}});
-    alts.forEach(x=>aw.appendChild(h("button",{style:{padding:"6px 10px",borderRadius:"8px",border:"1px solid #93c5fd",background:"#eff6ff",color:"#1d4ed8",fontSize:"12px",fontWeight:600,cursor:"pointer"},onClick:()=>ibSet(bid,l.k,{act:"in",iid:x.id,conf:"picked",pickedBy:S.user||""})},x.n+"（現在 "+(x.q||0)+"）")));
-    row.appendChild(aw);
+    pn.appendChild(h("div",{style:{fontSize:"12px",fontWeight:700,marginBottom:"6px"}},"是哪一個？"));
+    const aw=h("div",{style:{display:"flex",gap:"6px",flexWrap:"wrap",marginBottom:"8px"}});
+    alts.forEach(x=>aw.appendChild(h("button",{style:{padding:"6px 10px",borderRadius:"8px",border:"1px solid #93c5fd",background:"#eff6ff",color:"#1d4ed8",fontSize:"12px",fontWeight:600,cursor:"pointer"},onClick:()=>{S.ibOpen[key]=false;ibSet(bid,l.k,{act:"in",iid:x.id,conf:"picked",pickedBy:S.user||""});}},x.n+"（現在 "+(x.q||0)+"）")));
+    pn.appendChild(aw);
   }
-  // 動作
-  const bw=h("div",{style:{display:"flex",gap:"6px",flexWrap:"wrap",marginTop:"7px"}});
-  const sb=(lbl,on,fn,col)=>h("button",{style:{padding:"6px 10px",borderRadius:"8px",border:"1px solid "+(on?col:"var(--border)"),background:on?col:"#fff",color:on?"#fff":"var(--text)",fontSize:"12px",fontWeight:600,cursor:"pointer"},onClick:fn},lbl);
-  if(it&&l.conf==="low"&&l.act!=="in")bw.appendChild(sb("就是「"+it.n+"」",false,()=>ibSet(bid,l.k,{act:"in",conf:"picked",pickedBy:S.user||""}),"var(--green)"));
-  bw.appendChild(sb(it&&l.act==="in"?"換一個品項":"挑品項",false,()=>{S.modal={t:"plink",pn:l.raw||l.model,kw:l.model||"",onPick:async x=>{if(!x)return;await ibSet(bid,l.k,{act:"in",iid:x.id,conf:"picked",pickedBy:S.user||""});S.modal=null;render();}};render();},"var(--blue)"));
-  bw.appendChild(sb("新增品項",l.act==="new",()=>{const p={act:"new"};if(!l.nb)p.nb=l.brand||"";if(!l.nn)p.nn=l.model||"";if(!l.nz)p.nz="店內";ibSet(bid,l.k,p);},"#7e22ce"));
+  bw.appendChild(sb(it&&l.act==="in"?"換成別的品項":"連結到庫存品項",false,pick,"var(--blue)"));
+  bw.appendChild(sb(l.act==="new"?"新增品項 ✓":"建議新增品項",l.act==="new",()=>{const p={act:l.act==="new"?"":"new"};if(!l.nb)p.nb=l.brand||"";if(!l.nn)p.nn=l.model||"";if(!l.nz)p.nz="店內";ibSet(bid,l.k,p);},"#7e22ce"));
   bw.appendChild(sb("不進",l.act==="skip",()=>ibSet(bid,l.k,{act:l.act==="skip"?"":"skip"}),"#64748b"));
   if(ibWarnFlags(l).length)bw.appendChild(sb(l.ack?"已核對 ✓":"核對過了",!!l.ack,()=>ibSet(bid,l.k,l.ack?{ack:null}:{ack:S.user||"已核對"}),"#d97706"));
-  row.appendChild(bw);
-  // 新增品項：品牌、分類、品名、放哪裡（系統先填好，店員可改）
+  // 數量改
+  const qi=h("input",{type:"number",min:"0",inputmode:"numeric",className:"ipt",style:{width:"64px",padding:"5px 6px",fontSize:"14px",fontWeight:700,textAlign:"center"}});
+  qi.value=l.qty||0;qi.onclick=e=>e.stopPropagation();qi.onchange=()=>{const v=Math.max(0,parseInt(qi.value,10)||0);ibSet(bid,l.k,{qty:v});};
+  bw.appendChild(h("span",{style:{marginLeft:"auto",fontSize:"12px",color:"var(--sub)",display:"flex",alignItems:"center",gap:"4px"}},"數量",qi));
+  pn.appendChild(bw);
+  // 新增品項：系統先填好，店員確認
   if(l.act==="new"){
     const brands=[...new Set((S.items||[]).map(x=>x.b).filter(Boolean))].sort();
     const cats=[...new Set((S.items||[]).filter(x=>!l.nb||x.b===l.nb).map(x=>x.c).filter(Boolean))].sort();
     const allCats=[...new Set((S.items||[]).map(x=>x.c).filter(Boolean))];
-    const nbx=h("div",{style:{marginTop:"8px",padding:"10px",border:"1px dashed #c084fc",borderRadius:"10px",background:"#faf5ff"}});
-    nbx.appendChild(h("div",{style:{fontSize:"12px",fontWeight:700,color:"#7e22ce",marginBottom:"6px"}},"要新增的品項（系統先填好，請確認）"));
-    const fld=(lbl,key,list,hint)=>{
-      const lid="ibdl"+key+l.k.replace(/\W/g,"");
-      const inp=h("input",{className:"ipt",list:lid,style:{padding:"7px 9px",fontSize:"14px"}});inp.value=l[key]||"";
-      inp.onchange=()=>ibSet(bid,l.k,{[key]:inp.value.trim()});
+    const nbx=h("div",{style:{marginTop:"8px",padding:"8px 10px",border:"1px dashed #c084fc",borderRadius:"10px",background:"#faf5ff",display:"grid",gridTemplateColumns:"1fr 1fr",gap:"6px"}});
+    const fld=(lbl,key2,list,span)=>{
+      const lid="ibdl"+key2+l.k.replace(/\W/g,"");
+      const inp=h("input",{className:"ipt",list:lid,style:{padding:"6px 8px",fontSize:"13px",width:"100%",boxSizing:"border-box"}});inp.value=l[key2]||"";
+      inp.onchange=()=>ibSet(bid,l.k,{[key2]:inp.value.trim()});
       const dl=h("datalist",{id:lid});list.forEach(v=>dl.appendChild(h("option",{value:v})));
-      const known=!inp.value||list.includes(inp.value)||(key==="nc"&&allCats.includes(inp.value));
-      return h("label",{style:{display:"block",marginBottom:"6px"}},h("div",{style:{fontSize:"11px",color:"var(--sub)",marginBottom:"2px"}},lbl+(hint?"　"+hint:"")),inp,dl,
-        (key!=="nn"&&inp.value&&!known)?h("div",{style:{fontSize:"11px",color:"#b45309",marginTop:"2px"}},"⚠ 這是新的"+(key==="nb"?"品牌":"分類")+"（庫存裡還沒有），確定要新開一個嗎？"):null);
+      const known=!inp.value||list.includes(inp.value)||(key2==="nc"&&allCats.includes(inp.value));
+      return h("label",{style:{display:"block",gridColumn:span?"1 / -1":"auto"}},h("div",{style:{fontSize:"11px",color:"var(--sub)"}},lbl),inp,dl,
+        (key2!=="nn"&&inp.value&&!known)?h("div",{style:{fontSize:"11px",color:"#b45309"}},"⚠ 新的"+(key2==="nb"?"品牌":"分類")+"，庫存還沒有"):null);
     };
     nbx.appendChild(fld("品牌","nb",brands));
-    nbx.appendChild(fld("分類","nc",cats.length?cats:allCats,l.nb?"（"+l.nb+" 已有的分類）":""));
-    nbx.appendChild(fld("品名","nn",[],"只寫型號＋顏色，例：TRBX304 BK"));
-    const zs=h("select",{className:"ipt",style:{padding:"7px 9px",fontSize:"14px"}});["店內","倉庫"].forEach(z=>{const o=h("option",{value:z},z);if((l.nz||"店內")===z)o.selected=true;zs.appendChild(o);});
+    nbx.appendChild(fld("分類","nc",cats.length?cats:allCats));
+    nbx.appendChild(fld("品名（型號＋顏色）","nn",[],true));
+    const zs=h("select",{className:"ipt",style:{padding:"6px 8px",fontSize:"13px",width:"100%"}});["店內","倉庫"].forEach(z=>{const o=h("option",{value:z},z);if((l.nz||"店內")===z)o.selected=true;zs.appendChild(o);});
     zs.onchange=()=>ibSet(bid,l.k,{nz:zs.value});
-    nbx.appendChild(h("label",{style:{display:"block"}},h("div",{style:{fontSize:"11px",color:"var(--sub)",marginBottom:"2px"}},"放哪裡"),zs));
-    if(st.same)nbx.appendChild(h("button",{style:{marginTop:"8px",width:"100%",padding:"8px",borderRadius:"8px",border:"none",background:"var(--green)",color:"#fff",fontSize:"13px",fontWeight:700,cursor:"pointer"},onClick:()=>ibSet(bid,l.k,{act:"in",iid:st.same.id,conf:"picked",pickedBy:S.user||""})},"改成直接進貨到「"+st.same.b+" "+st.same.n+"」"));
-    row.appendChild(nbx);
+    nbx.appendChild(h("label",{style:{display:"block"}},h("div",{style:{fontSize:"11px",color:"var(--sub)"}},"放哪裡"),zs));
+    if(st.same)nbx.appendChild(h("button",{style:{gridColumn:"1 / -1",padding:"7px",borderRadius:"8px",border:"none",background:"var(--green)",color:"#fff",fontSize:"13px",fontWeight:700,cursor:"pointer"},onClick:()=>ibSet(bid,l.k,{act:"in",iid:st.same.id,conf:"picked",pickedBy:S.user||""})},"庫存已有，改成直接進貨到「"+st.same.b+" "+st.same.n+"」"));
+    pn.appendChild(nbx);
   }
-  return row;
+  wrap.appendChild(pn);
+  return wrap;
 }
 
 async function ibMoveSlip(bid,sid,all){
