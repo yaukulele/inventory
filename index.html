@@ -1035,7 +1035,7 @@ function partnerAutoMatch(pitems){
    （每一行走原本的 doAction("in")：有紀錄、可撤銷；新增品項走 fbAddItemTx，數量先 0 再進貨）。
    做到一半斷線：每一行成功就標 done，重按只會補沒做完的，不會重複加。
    成本網站的進價不放這裡（大家都讀得到），進價不同只顯示「已通知老闆」。 */
-const dbIB=db.ref("inventory/inbound");
+const dbIB=db.ref("inventory/inbound"),IB_PHOTOS="inventory/photos";
 let _ibOn=false,_ibDeferred=false;
 function ibEnsure(){
   if(_ibOn||isPreview())return;_ibOn=true;
@@ -1110,15 +1110,33 @@ function renderInboundBatch(bid,b,all){
       h("div",{style:{fontSize:"11px",color:"var(--sub)"}},slips.length+" 張單・"+lines.length+" 項・"+lines.reduce((s,l)=>s+(l.act==="skip"?0:(l.qty||0)),0)+" 件")),
     h("span",{style:{fontSize:"12px",fontWeight:700,padding:"4px 10px",borderRadius:"999px",background:open?(todo?"#fde68a":"#bbf7d0"):"#e2e8f0",color:open?(todo?"#92400e":"#166534"):"#475569"}},stLbl)));
   if(!showBody)return card;
-  // 單據（照片）
-  const sw=h("div",{style:{display:"flex",gap:"6px",flexWrap:"wrap",padding:"6px 12px",borderBottom:"1px solid #f1f5f9"}});
+  // 單據：縮圖排一排，點縮圖放大；角落勾選後可一次移到別批
+  if(!S.ibSel)S.ibSel={};
+  const sel=S.ibSel[bid]||(S.ibSel[bid]=new Set());
+  const canMv=open&&!isPreview();
+  const sw=h("div",{style:{display:"grid",gridTemplateColumns:"repeat(auto-fill,68px)",gap:"8px",padding:"8px 12px",borderBottom:"1px solid #f1f5f9"}});
   slips.forEach(([sid,s],i)=>{
-    const btn=h("button",{title:(s.by||"")+" "+(s.at?new Date(s.at).toTimeString().slice(0,5):""),style:{padding:"3px 8px",borderRadius:"6px",border:"1px solid var(--border)",background:"#fff",fontSize:"11px",cursor:"pointer"},onClick:()=>{S.modal={t:"ibph",pid:s.ph,title:"第 "+(i+1)+" 張單 "+(s.no||"")+(s.page?"（"+s.page+"）":"")};render();}},
-      "📄 單"+(i+1)+(s.page?" "+s.page:""));
-    sw.appendChild(btn);
-    if(open&&!isPreview())sw.appendChild(h("button",{title:"這張單移到別批",style:{padding:"3px 6px",borderRadius:"6px",border:"1px dashed var(--border)",background:"#fff",fontSize:"10px",color:"var(--sub)",cursor:"pointer"},onClick:()=>ibMoveSlip(bid,sid,all)},"移到別批"));
+    const on=sel.has(sid);
+    const tw=h("div",{style:{position:"relative",aspectRatio:"3 / 4",borderRadius:"8px",overflow:"hidden",border:on?"2.5px solid var(--blue)":"1px solid var(--border)",background:"#f1f5f9",cursor:"pointer"},title:(s.by||"")+" "+(s.at?new Date(s.at).toTimeString().slice(0,5):""),
+      onClick:()=>{S.modal={t:"ibph",pid:s.ph,title:"第 "+(i+1)+" 張單 "+(s.no||"")+(s.page?"（"+s.page+"）":"")};render();}});
+    const im=h("img",{style:{width:"100%",height:"100%",objectFit:"cover",display:"block"},alt:""});
+    ibThumb(s.ph,im);tw.appendChild(im);
+    tw.appendChild(h("div",{style:{position:"absolute",left:0,right:0,bottom:0,background:"rgba(15,23,42,.62)",color:"#fff",fontSize:"10px",fontWeight:700,textAlign:"center",padding:"2px 0"}},"單"+(i+1)+(s.page?" "+s.page:"")));
+    if(canMv){
+      const ck=h("div",{style:{position:"absolute",top:"3px",right:"3px",width:"26px",height:"26px",borderRadius:"50%",border:"2px solid #fff",background:on?"var(--blue)":"rgba(15,23,42,.35)",color:"#fff",fontSize:"13px",fontWeight:800,display:"flex",alignItems:"center",justifyContent:"center",boxShadow:"0 1px 3px rgba(0,0,0,.3)"}},on?"✓":"");
+      ck.onclick=e=>{e.stopPropagation();if(on)sel.delete(sid);else sel.add(sid);render();};
+      tw.appendChild(ck);
+    }
+    sw.appendChild(tw);
   });
   card.appendChild(sw);
+  if(canMv&&sel.size){
+    [...sel].forEach(x=>{if(!(b.slips||{})[x])sel.delete(x);});
+    if(sel.size)card.appendChild(h("div",{style:{display:"flex",gap:"8px",alignItems:"center",padding:"6px 12px",background:"var(--blue-light)",borderBottom:"1px solid #f1f5f9"}},
+      h("span",{style:{flex:1,fontSize:"12px",color:"var(--blue)",fontWeight:700}},"已選 "+sel.size+" 張單"),
+      h("button",{style:{padding:"5px 10px",borderRadius:"8px",border:"1px solid var(--border)",background:"#fff",fontSize:"12px",cursor:"pointer"},onClick:()=>{sel.clear();render();}},"取消"),
+      h("button",{style:{padding:"5px 12px",borderRadius:"8px",border:"none",background:"var(--blue)",color:"#fff",fontSize:"12px",fontWeight:700,cursor:"pointer"},onClick:()=>{S.modal={t:"ibmv",bid,sids:[...sel]};render();}},"移到別批")));
+  }
   // 每一行
   lines.forEach((l,i)=>card.appendChild(renderInboundLine(bid,b,l,st[i],open)));
   if(open&&!isPreview()){
@@ -1142,8 +1160,9 @@ function renderInboundLine(bid,b,l,st,open){
   const ex=edit&&!!S.ibOpen[key];
   const toggle=()=>{S.ibOpen[key]=!S.ibOpen[key];render();};
   const it=l.iid&&(S.items||[]).find(x=>x.id===l.iid);
-  const wrap=h("div",{style:{borderBottom:"1px solid #f1f5f9",background:ex?"#fafafa":"#fff"}});
-  const row=h("div",{className:"row",style:{borderBottom:"none",cursor:edit?"pointer":"default"}});
+  const hl=S.ibSel&&S.ibSel[bid]&&S.ibSel[bid].has(l.slip);
+  const wrap=h("div",{style:{borderBottom:"1px solid #f1f5f9",background:hl?"#eff6ff":ex?"#fafafa":"#fff"}});
+  const row=h("div",{className:"row",style:{borderBottom:"none",cursor:edit?"pointer":"default",background:"transparent"}});
   if(edit)row.onclick=toggle;
   // 左邊小圓點：綠＝可以進、橘＝要處理、灰＝不進、勾＝已進
   const dotC=st.s==="done"?"var(--green)":st.s==="skip"?"#cbd5e1":st.s==="todo"?"#f59e0b":"var(--green)";
@@ -1219,23 +1238,43 @@ function renderInboundLine(bid,b,l,st,open){
   return wrap;
 }
 
-async function ibMoveSlip(bid,sid,all){
-  const b=(S.inbound||{})[bid];if(!b)return;
-  const opts=all.filter(([k,x])=>k!==bid&&x.status==="open");
-  const msg="這張單要移到哪一批？\n"+opts.map(([k,x],i)=>(i+1)+"："+x.date+" 第 "+x.no+" 批 "+(x.vendor||""))
-    .concat([(opts.length+1)+"：自己開新的一批"]).join("\n");
-  const ans=prompt(msg,String(opts.length+1));if(ans==null)return;
-  const n=parseInt(ans,10);if(!(n>=1&&n<=opts.length+1)){showToast("沒有這個選項");return;}
-  let tid,isNew=false;
-  if(n<=opts.length)tid=opts[n-1][0];
-  else{const d8=(b.date||"").replace(/-/g,"")||bid.slice(0,8);let k=1;while((S.inbound||{})[d8+"-manual-"+k])k++;tid=d8+"-manual-"+k;isNew=true;}
-  const s=b.slips[sid];const upd={};
-  upd[tid+"/slips/"+sid]=s;upd[bid+"/slips/"+sid]=null;
-  Object.entries(b.lines||{}).forEach(([lk,l])=>{if(l&&l.slip===sid){upd[tid+"/lines/"+lk]=l;upd[bid+"/lines/"+lk]=null;}});
-  if(isNew){const d8=tid.slice(0,8);const cnt=Object.keys(S.inbound||{}).filter(k=>k.startsWith(d8)).length;
-    Object.assign(upd,{[tid+"/date"]:b.date,[tid+"/vendor"]:s.vendor||b.vendor||"",[tid+"/status"]:"open",[tid+"/no"]:cnt+1,[tid+"/createdAt"]:Date.now(),[tid+"/gid"]:b.gid||""});}
-  if(Object.keys(b.slips||{}).length<=1)upd[bid+"/status"]="void",upd[bid+"/voidBy"]="（單都移走了）";
-  try{await dbIB.update(upd);showToast("已移過去");}catch(e){console.error(e);showToast("⚠ 移動失敗");}
+const _ibTh={};
+function ibThumb(pid,img){
+  if(!pid)return;
+  if(_ibTh[pid]){if(_ibTh[pid]!==1)img.src=_ibTh[pid];return;}
+  _ibTh[pid]=1;
+  db.ref(IB_PHOTOS+"/"+pid+"/t").once("value").then(s=>{const v=s.val();if(v){_ibTh[pid]=v;render();}}).catch(()=>{delete _ibTh[pid];});
+}
+async function ibMoveSlips(bid,sids,tid){
+  const b=(S.inbound||{})[bid];if(!b||!sids.length)return;
+  let isNew=false;
+  if(!tid){const d8=(b.date||"").replace(/-/g,"")||bid.slice(0,8);let k=1;while((S.inbound||{})[d8+"-manual-"+k])k++;tid=d8+"-manual-"+k;isNew=true;}
+  const upd={};
+  sids.forEach(sid=>{
+    const s=(b.slips||{})[sid];if(!s)return;
+    upd[tid+"/slips/"+sid]=s;upd[bid+"/slips/"+sid]=null;
+    Object.entries(b.lines||{}).forEach(([lk,l])=>{if(l&&l.slip===sid){upd[tid+"/lines/"+lk]=l;upd[bid+"/lines/"+lk]=null;}});
+  });
+  if(isNew){const d8=tid.slice(0,8);const cnt=Object.keys(S.inbound||{}).filter(k=>k.startsWith(d8)).length;const s0=(b.slips||{})[sids[0]]||{};
+    Object.assign(upd,{[tid+"/date"]:b.date,[tid+"/vendor"]:s0.vendor||b.vendor||"",[tid+"/status"]:"open",[tid+"/no"]:cnt+1,[tid+"/createdAt"]:Date.now(),[tid+"/gid"]:b.gid||""});}
+  if(Object.keys(b.slips||{}).filter(k=>!sids.includes(k)).length===0)upd[bid+"/status"]="void",upd[bid+"/voidBy"]="（單都移走了）";
+  try{await dbIB.update(upd);if(S.ibSel&&S.ibSel[bid])S.ibSel[bid].clear();showToast("已移 "+sids.length+" 張單過去");}catch(e){console.error(e);showToast("⚠ 移動失敗，請重試");}
+}
+function renderInboundMoveModal(){
+  if(!S.modal||S.modal.t!=="ibmv")return null;
+  const md=S.modal,close=()=>{S.modal=null;render();};
+  const b=(S.inbound||{})[md.bid]||{};
+  const opts=Object.entries(S.inbound||{}).filter(([k,x])=>k!==md.bid&&x&&x.status==="open").sort((a,c)=>a[0]<c[0]?1:-1);
+  const box=h("div",{className:"modal-box",style:{padding:"16px"}});
+  box.appendChild(h("div",{style:{display:"flex",alignItems:"center",marginBottom:"4px"}},h("h3",{style:{fontSize:"15px",fontWeight:700,flex:1}},"把 "+md.sids.length+" 張單移到…"),
+    h("button",{style:{background:"none",border:"none",color:"var(--sub)",cursor:"pointer",fontSize:"18px"},onClick:close},"✕")));
+  box.appendChild(h("div",{style:{fontSize:"11px",color:"var(--sub)",marginBottom:"10px"}},"單上的品項會一起搬過去。從「"+(b.date||"").slice(5)+" 第"+(b.no||"?")+"批 "+(b.vendor||"")+"」移出"));
+  const go=async tid=>{S.modal=null;render();await ibMoveSlips(md.bid,md.sids,tid);};
+  const ob=(t1,t2,fn,em)=>h("button",{style:{display:"block",width:"100%",textAlign:"left",padding:"10px 12px",marginBottom:"6px",borderRadius:"10px",border:em?"1.5px dashed var(--blue)":"1px solid var(--border)",background:"#fff",cursor:"pointer"},onClick:fn},
+    h("div",{style:{fontSize:"14px",fontWeight:700,color:em?"var(--blue)":"var(--text)"}},t1),t2?h("div",{style:{fontSize:"11px",color:"var(--sub)"}},t2):null);
+  opts.forEach(([k,x])=>box.appendChild(ob((x.date||"").slice(5)+" 第"+(x.no||"?")+"批 "+(x.vendor||"廠商沒讀到"),Object.keys(x.slips||{}).length+" 張單・"+Object.keys(x.lines||{}).length+" 項",()=>go(k))));
+  box.appendChild(ob("＋ 另開新的一批",null,()=>go(null),true));
+  return h("div",{className:"modal-bg"},h("div",{className:"modal-overlay",onClick:close}),box);
 }
 
 async function ibConfirm(bid){
@@ -1291,7 +1330,7 @@ function renderInboundPhotoModal(){
     h("button",{style:{background:"none",border:"none",color:"var(--sub)",cursor:"pointer",fontSize:"18px"},onClick:close},"✕")));
   const img=h("img",{style:{width:"100%",borderRadius:"8px",background:"#f1f5f9",minHeight:"200px"},alt:"進貨單"});
   box.appendChild(img);
-  if(md.pid)db.ref("inventory/photos/"+md.pid+"/d").once("value").then(s=>{const v=s.val();if(v)img.src=v;else img.alt="照片找不到";});
+  if(md.pid)db.ref(IB_PHOTOS+"/"+md.pid+"/d").once("value").then(s=>{const v=s.val();if(v)img.src=v;else img.alt="照片找不到";});
   return h("div",{className:"modal-bg"},h("div",{className:"modal-overlay",onClick:close}),box);
 }
 
@@ -5740,6 +5779,7 @@ function renderMain(){
   const ppr=renderPartnerPriceModal();if(ppr)root.appendChild(ppr);
   const pln=renderPartnerLinkModal();if(pln)root.appendChild(pln);
   const ibm=renderInboundPhotoModal();if(ibm)root.appendChild(ibm);
+  const ibv=renderInboundMoveModal();if(ibv)root.appendChild(ibv);
   const dm=renderDetailModal();if(dm)root.appendChild(dm);
   const plm=renderPLPickModal();if(plm)root.appendChild(plm);
   const dcm=renderDelConfirmModal();if(dcm)root.appendChild(dcm);
