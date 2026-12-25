@@ -1512,9 +1512,9 @@ function renderPartnerTab(content){
         h("b",null,j.no+" "+(j.typeLabel||"")+" "),
         h("span",{style:{color:done?"var(--green)":"var(--sub)"}},done?"已完成 "+pDate(j.doneAt):"立米特處理中"),
         h("div",{style:{color:"var(--sub)",fontSize:"12px"}},(j.items||"")+"｜"+String(j.name||"").slice(0,1)+"O"+String(j.name||"").slice(2)+(j.collect>0?"｜代收 "+ntw(j.collect):""))));
-      if(j.amount>0) row.appendChild(h("div",{style:{fontWeight:700,color:"var(--green)"}},"給立米特 "+ntw(j.amount)+(j.ledgerId?"（已記帳）":"（完成時記帳）")));
+      if(j.amount>0) row.appendChild(h("div",{style:{fontWeight:700,color:"var(--green)"}},(j.typeLabel||"")+"費 "+ntw(j.amount)+(j.ledgerId?"（已記帳）":"（完成時記帳）")));
       else if(!isPreview()) row.appendChild(h("button",{style:{padding:"7px 12px",borderRadius:"9px",border:"1px solid var(--green)",background:"#fff",color:"var(--green)",fontSize:"13px",fontWeight:700,cursor:"pointer"},onClick:async()=>{
-        const v=prompt(j.no+" "+(j.typeLabel||"")+"："+(j.items||"")+"\n這張要給立米特多少？（只有我們看得到）"+(j.collect>0?"\n（立米特代收 "+ntw(j.collect)+"，另外記，不相抵）":""),"");
+        const v=prompt(j.no+" "+(j.typeLabel||"")+"："+(j.items||"")+"\n這張的"+(j.typeLabel||"")+"費要給立米特多少？（立米特頁面會看到，LINE 群組不顯示）"+(j.collect>0?"\n（立米特代收 "+ntw(j.collect)+"，另外記，不相抵）":""),"");
         if(v==null)return;const amt=parseInt(String(v).replace(/[^\d]/g,""),10);
         if(!(amt>0)){showToast("⚠ 金額要大於 0");return;}
         await pRun("jamt"+j.id,async()=>{
@@ -1522,7 +1522,7 @@ function renderPartnerTab(content){
           if(!r||!r.ok){showToast("⚠ "+((r&&r.error)||"存不進去"));return;}
           showToast("✅ "+j.no+" 給立米特 "+ntw(amt)+(r.ledger&&r.ledger.ok?"，已記「我們待付立米特」":"，完成時自動記帳"));loadPartner(true);
         });
-      }},"填給立米特金額"));
+      }},"填"+(j.typeLabel||"")+"費"));
       jc.appendChild(row);
     });
     content.appendChild(jc);
@@ -3086,10 +3086,15 @@ function renderRow(it){
 /* 店 X・倉 X・共 X 小字；現在這個分頁的那格加粗 */
 function zoneChips(it){
   const c=zoneCounts(it);const cur=it.z||"店內";
+  const canWh=!isPreview()&&cur==="店內"&&!it._ghost&&S.tab==="store";
   const one=(lbl,v,on)=>h("span",{style:{color:on?"var(--text)":"var(--sub)",fontWeight:on?800:600}},lbl+" ",h("span",{style:{color:v<=0?"var(--red)":on?"var(--blue)":"var(--text)"}},String(v)));
-  return h("span",{style:{display:"inline-flex",gap:"6px",alignItems:"center",whiteSpace:"nowrap"},title:"店內 "+c.s+"／倉庫 "+c.w+"／總共 "+c.t},
+  const chips=h("span",{style:{display:"inline-flex",gap:"6px",alignItems:"center",whiteSpace:"nowrap"},title:"店內 "+c.s+"／倉庫 "+c.w+"／總共 "+c.t},
     one("店",c.s,cur==="店內"),h("span",{style:{color:"#cbd5e1"}},"·"),one("倉",c.w,cur==="倉庫"),h("span",{style:{color:"#cbd5e1"}},"·"),
     h("span",{style:{color:"#7c3aed",fontWeight:800}},"共 "+c.t));
+  if(!canWh)return chips;
+  /* 杰哥 2026-12-25：店內頁就能管倉庫（加進倉庫、倉庫調進店內），不用切到倉庫分頁找 */
+  return h("span",{className:"wh-chip",style:{display:"inline-flex",gap:"4px",alignItems:"center",cursor:"pointer",border:"1px solid #fcd34d",background:"#fffbeb",borderRadius:"8px",padding:"1px 6px"},title:"點這裡：加進倉庫／倉庫調進店內",
+    onClick:e=>{e.stopPropagation();S.modal={t:"wh",sid:it.id};render();}},chips,h("span",{style:{color:"#b45309",fontWeight:800}},"倉庫 ›"));
 }
 /* 只在另一區有的商品：顯示用，沒有加減鈕；按「去倉庫／去店內」跳過去那邊加減 */
 function renderGhostRow(it){
@@ -3102,8 +3107,93 @@ function renderGhostRow(it){
     h("span",{style:{fontSize:"14px",fontWeight:500,color:"var(--text)",overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap",display:"block"},title:it.n},...highlightText(it.n,S.search)),
     h("div",{style:{fontSize:"11px",fontWeight:700,lineHeight:1.2,marginTop:"1px",display:"flex",gap:"8px",flexWrap:"wrap",alignItems:"center"}},
       h("span",{style:{color:"#fff",background:"#94a3b8",borderRadius:"6px",padding:"1px 6px",fontSize:"10px"}},lbl),zoneChips(it))));
-  row.appendChild(h("button",{style:{flexShrink:0,padding:"6px 10px",borderRadius:"16px",border:"1px solid var(--border)",background:"#fff",color:"var(--blue)",fontSize:"12px",fontWeight:700,cursor:"pointer",whiteSpace:"nowrap"},title:"到"+it._gz+"分頁加減",onClick:()=>{S.tab=otherTab;S.search=it.n;S._skipScrollRestore=true;render();}},"去"+it._gz+" →"));
+  if(it._gz==="倉庫"&&S.tab==="store"&&!isPreview())
+    row.appendChild(h("button",{style:{flexShrink:0,padding:"6px 10px",borderRadius:"16px",border:"1px solid #fcd34d",background:"#fffbeb",color:"#b45309",fontSize:"12px",fontWeight:700,cursor:"pointer",whiteSpace:"nowrap"},title:"加進倉庫／倉庫調進店內",onClick:()=>{S.modal={t:"wh",wid:it.id};render();}},"倉庫 ›"));
+  else row.appendChild(h("button",{style:{flexShrink:0,padding:"6px 10px",borderRadius:"16px",border:"1px solid var(--border)",background:"#fff",color:"var(--blue)",fontSize:"12px",fontWeight:700,cursor:"pointer",whiteSpace:"nowrap"},title:"到"+it._gz+"分頁加減",onClick:()=>{S.tab=otherTab;S.search=it.n;S._skipScrollRestore=true;render();}},"去"+it._gz+" →"));
   return row;
+}
+
+/* ── 店內頁管倉庫（杰哥 2026-12-25）───────────────────────────────
+   店內、倉庫還是兩筆品項（用 _zKey 品名對起來），出貨照舊扣店內那筆。
+   這個視窗：①加進倉庫（倉庫那筆 +N；倉庫還沒有這支就自動建一筆）②倉庫調進店內（倉庫 −N、店內 +N，店內還沒有就自動建）。
+   紀錄寫「🔁調撥」，不算進貨／出貨，不會被當成銷售。 */
+function _whPair(m){
+  const items=S.items||[];
+  let st=m.sid?items.find(x=>x.id===m.sid):null,wh=m.wid?items.find(x=>x.id===m.wid):null;
+  if(st&&!wh){const sib=zoneSibs(st).filter(x=>!x._ghost);wh=sib.sort((a,b)=>(b.q||0)-(a.q||0))[0]||null;}
+  if(wh&&!st){const sib=zoneSibs(wh).filter(x=>!x._ghost);st=sib.sort((a,b)=>(b.q||0)-(a.q||0))[0]||null;}
+  return {st,wh};
+}
+async function _whCreate(src,z,q){
+  const ni={id:uid(),b:src.b,c:src.c,n:String(src.n||"").replace(/\s*[（(]\s*倉\s*[)）]\s*/g,"").trim(),q:q,z:z,cb:S.user||"",ca:ts()};
+  ["img","ph","dsc","rp"].forEach(k=>{if(src[k])ni[k]=src[k];});
+  _pendingItems.bump(ni.id);S.items=[...S.items,ni];
+  const tx=await fbAddItemTx(ni).catch(e=>{console.error(e);return{committed:false};});
+  _pendingItems.drop(ni.id);
+  if(!S.items)return null;
+  if(!tx.committed){S.items=S.items.filter(x=>x.id!==ni.id);render();return null;}
+  return ni;
+}
+async function _whBump(it,delta){
+  let pq=it.q||0,nq=pq+delta;
+  _pendingItems.bump(it.id);
+  const i=S.items.findIndex(x=>x.id===it.id);if(i>=0)S.items=[...S.items.slice(0,i),{...S.items[i],q:nq},...S.items.slice(i+1)];
+  let ok=false;
+  try{const tx=await fbTxItem(it.id,cur=>{pq=cur.q||0;nq=pq+delta;return{...cur,q:nq};});ok=tx&&tx.committed&&!tx.missing;}catch(e){console.error(e);}
+  _pendingItems.drop(it.id);
+  if(!S.items)return null;
+  const j=S.items.findIndex(x=>x.id===it.id);
+  if(j>=0)S.items=[...S.items.slice(0,j),{...S.items[j],q:ok?nq:(it.q||0)},...S.items.slice(j+1)];
+  return ok?{pq,nq}:null;
+}
+function _whLog(it,d,pq,nq){const e={id:uid(),iid:it.id,u:S.user,t:ts(),a:"🔁調撥",n:it.n,b:it.b,d:d,pq:pq,nq:nq};pushLogLocal(e);appendLog(e);}
+async function whAdd(m,n){
+  const {st,wh}=_whPair(m);const src=st||wh;if(!src||!(n>0))return;
+  S.modal=null;render();
+  if(wh){const r=await _whBump(wh,n);if(!r){showToast("⚠ 同步失敗，請重試");render();return;}_whLog(wh,"加進倉庫 +"+n,r.pq,r.nq);showToast("倉庫 "+wh.n+" "+r.pq+"→"+r.nq);}
+  else{const ni=await _whCreate(src,"倉庫",n);if(!ni){showToast("⚠ 同步失敗，請重試");return;}_whLog(ni,"加進倉庫（新建倉庫品項）+"+n,0,n);showToast("倉庫新增 "+ni.n+" "+n+" 台");}
+  saveCache();render();
+}
+async function whMove(m,n){
+  const {st,wh}=_whPair(m);if(!wh||!(n>0))return;
+  if(n>(wh.q||0)){showToast("倉庫只有 "+(wh.q||0)+"，不能調 "+n);return;}
+  S.modal=null;render();
+  const r1=await _whBump(wh,-n);if(!r1){showToast("⚠ 同步失敗，請重試");render();return;}
+  _whLog(wh,"調進店內 -"+n,r1.pq,r1.nq);
+  let r2=null,tgt=st;
+  if(st){r2=await _whBump(st,n);}
+  else{tgt=await _whCreate(wh,"店內",n);if(tgt)r2={pq:0,nq:n};}
+  if(!r2){ // 店內那邊失敗：把倉庫加回去，避免貨不見
+    const back=await _whBump(wh,n);if(back)_whLog(wh,"調進店內失敗，加回 +"+n,back.pq,back.nq);
+    showToast("⚠ 店內那邊沒寫進去，倉庫已加回，請重試");render();return;}
+  _whLog(tgt,"從倉庫調進 +"+n,r2.pq,r2.nq);
+  showToast("已調 "+n+" 台進店內：倉 "+r1.pq+"→"+r1.nq+"、店 "+r2.pq+"→"+r2.nq);
+  saveCache();render();
+}
+function renderWhModal(){
+  const m=S.modal;if(!m||m.t!=="wh")return null;
+  const {st,wh}=_whPair(m);const src=st||wh;
+  if(!src){S.modal=null;return null;}
+  const close=()=>{S.modal=null;render();};
+  const sq=st?(st.q||0):0,wq=wh?(wh.q||0):0;
+  const box=h("div",{className:"modal-box"});
+  const sec=(title,sub,col,btnTxt,max,fn)=>{
+    let v=1;const inp=h("input",{type:"number",min:"1",value:"1",inputMode:"numeric",style:{width:"80px",padding:"8px",fontSize:"18px",textAlign:"center",border:"1px solid var(--border)",borderRadius:"10px"}});
+    inp.oninput=()=>{v=parseInt(inp.value,10)||0;};
+    const step=d=>{v=Math.max(1,(parseInt(inp.value,10)||0)+d);if(max!=null)v=Math.min(v,max);inp.value=v;};
+    const sb=t=>h("button",{className:"circle-btn",style:{background:"#f1f5f9"},onClick:()=>step(t==="+"?1:-1)},t);
+    const go=h("button",{style:{flex:1,padding:"10px",border:0,borderRadius:"10px",background:max===0?"#cbd5e1":col,color:"#fff",fontSize:"15px",fontWeight:700,cursor:max===0?"default":"pointer"},onClick:()=>{if(max===0)return;const n=parseInt(inp.value,10)||0;if(n<1){showToast("數量要 1 以上");return;}if(max!=null&&n>max){showToast("倉庫只有 "+max);return;}fn(n);}},btnTxt);
+    return h("div",{style:{border:"1px solid var(--border)",borderRadius:"12px",padding:"12px",marginTop:"12px"}},
+      h("div",{style:{fontWeight:800,fontSize:"15px",color:col}},title),h("div",{style:{fontSize:"12px",color:"var(--sub)",margin:"2px 0 10px"}},sub),
+      h("div",{style:{display:"flex",gap:"8px",alignItems:"center"}},sb("−"),inp,sb("+"),go));
+  };
+  box.appendChild(h("div",{style:{fontSize:"16px",fontWeight:800}},src.n));
+  box.appendChild(h("div",{style:{fontSize:"14px",marginTop:"6px"}},"店內 ",h("b",{style:{color:"var(--blue)"}},String(sq)),"　·　倉庫 ",h("b",{style:{color:"#b45309"}},String(wq)),"　·　共 ",h("b",{},String(sq+wq))));
+  box.appendChild(h("div",{style:{fontSize:"12px",color:"var(--sub)",marginTop:"4px"}},"出貨一樣先扣店內。這裡的加減記成「調撥」，不算進貨／出貨。"));
+  box.appendChild(sec("＋ 加進倉庫",wh?"倉庫這支 +N（新到的貨直接放倉庫）":"倉庫還沒有這支，會自動建一筆倉庫品項","#b45309","加進倉庫",null,n=>whAdd(m,n)));
+  box.appendChild(sec("→ 倉庫調進店內",wq>0?"倉庫 −N、店內 +N":"倉庫目前是 0，沒貨可以調","var(--blue)","調進店內",wq,n=>whMove(m,n)));
+  box.appendChild(h("button",{style:{width:"100%",marginTop:"12px",padding:"10px",border:"1px solid var(--border)",borderRadius:"10px",background:"#fff",fontSize:"14px",cursor:"pointer"},onClick:close},"關閉"));
+  return h("div",{className:"modal-bg"},h("div",{className:"modal-overlay",onClick:close}),box);
 }
 
 function renderActionModal(){
@@ -5819,6 +5909,7 @@ function renderMain(){
   }
   root.appendChild(content);
   const am=renderActionModal();if(am)root.appendChild(am);
+  const wm=renderWhModal();if(wm)root.appendChild(wm);
   const adm=renderAddModal();if(adm)root.appendChild(adm);
   const em=renderExportModal();if(em)root.appendChild(em);
   const ssm=renderStoreSalesModal();if(ssm)root.appendChild(ssm);
