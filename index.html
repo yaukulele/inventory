@@ -3093,8 +3093,8 @@ function zoneChips(it){
     h("span",{style:{color:"#7c3aed",fontWeight:800}},"共 "+c.t));
   if(!canWh)return chips;
   /* 杰哥 2026-12-25：店內頁就能管倉庫（加進倉庫、倉庫調進店內），不用切到倉庫分頁找 */
-  return h("span",{className:"wh-chip",style:{display:"inline-flex",gap:"4px",alignItems:"center",cursor:"pointer",border:"1px solid #fcd34d",background:"#fffbeb",borderRadius:"8px",padding:"1px 6px"},title:"點這裡：加進倉庫／倉庫調進店內",
-    onClick:e=>{e.stopPropagation();S.modal={t:"wh",sid:it.id};render();}},chips,h("span",{style:{color:"#b45309",fontWeight:800}},"倉庫 ›"));
+  return h("span",{className:"wh-chip",style:{whiteSpace:"nowrap",display:"inline-flex",gap:"4px",alignItems:"center",cursor:"pointer",border:"1px solid #fcd34d",background:"#fffbeb",borderRadius:"8px",padding:"1px 6px"},title:"點這裡：加進倉庫／倉庫調進店內",
+    onClick:e=>{e.stopPropagation();S.modal={t:"wh",sid:it.id};render();}},chips,h("span",{style:{color:"#b45309",fontWeight:800,whiteSpace:"nowrap"}},"倉庫 ›"));
 }
 /* 只在另一區有的商品：顯示用，沒有加減鈕；按「去倉庫／去店內」跳過去那邊加減 */
 function renderGhostRow(it){
@@ -5142,6 +5142,9 @@ function renderMain(){
   if(!S._selectMode&&zone==="店內"){const otherZ="倉庫";
     items.forEach(x=>{if(!x||(x.z||"店內")!==otherZ)return;if(_limOnly(x))return;if(zoneSibs(x).length)return;fil.push({...x,z:zone,q:0,_ghost:true,_gz:otherZ,_oq:x.q||0});});}
   if(!S.showZero)fil=fil.filter(x=>zoneCounts(x).t!==0);
+  /* 杰哥 2026-12-25：倉庫分頁不列「店內也有」的商品（倉庫數量在店內頁按「倉庫 ›」管），只列只在倉庫的；按提示可以暫時全部顯示 */
+  let _whHidden=0;
+  if(zone==="倉庫"&&!S._whShowAll&&!S._selectMode){const keep=[];fil.forEach(x=>{if(zoneSibs(x).length)_whHidden++;else keep.push(x);});fil=keep;}
   if(S.search){const terms=S.search.toLowerCase().split(/\s+/).filter(Boolean);fil=fil.filter(x=>_searchHit(x,terms));}
   // Object.create(null) so that user-controlled brand/cat strings like "__proto__" can't poison the prototype chain — defense in depth even though isReservedKey blocks at input.
   const m=Object.create(null);fil.forEach(it=>{const b=it.b||"其他";if(!m[b])m[b]=Object.create(null);const c=it.c||"?";if(!m[b][c])m[b][c]=[];m[b][c].push(it);});
@@ -5231,6 +5234,9 @@ function renderMain(){
       sr.appendChild(h("button",{title:inSel?"取消選取模式":"進入批次選取",style:{padding:"6px 10px",borderRadius:"8px",border:"1px solid "+(inSel?"var(--blue)":"var(--border)"),background:inSel?"var(--blue-light)":"#fff",color:inSel?"var(--blue)":"var(--sub)",fontSize:"12px",cursor:"pointer",fontWeight:600,whiteSpace:"nowrap"},onClick:()=>{S._selectMode=!inSel;if(!S._selectMode)S._sel=null;render();}},inSel?"✓ 選取中":"☐ 選取"));
     }
     content.appendChild(sr);
+    if(zone==="倉庫"&&(_whHidden||S._whShowAll)&&!S._selectMode)content.appendChild(h("div",{style:{fontSize:"12px",color:"#92400e",background:"#fffbeb",border:"1px solid #fcd34d",borderRadius:"10px",marginBottom:"8px",padding:"8px 10px",display:"flex",gap:"8px",alignItems:"center",justifyContent:"space-between"}},
+      h("span",{},S._whShowAll?"現在顯示倉庫全部商品":"店內也有的 "+_whHidden+" 項沒列出來，倉庫數量請在店內頁按「倉庫 ›」加減"),
+      h("button",{style:{flexShrink:0,padding:"4px 10px",borderRadius:"12px",border:"1px solid #fcd34d",background:"#fff",color:"#b45309",fontSize:"12px",fontWeight:700,cursor:"pointer"},onClick:()=>{S._whShowAll=!S._whShowAll;render();}},S._whShowAll?"只看只在倉庫的":"全部顯示")));
     if(S.search){content.appendChild(h("div",{style:{fontSize:"12px",color:"var(--sub)",marginBottom:"8px",padding:"4px 8px",fontWeight:500}},"🔍 找到 "+fil.length+" 項符合「"+S.search+"」"));}
     // Drag state — single active drag at a time across brands/cats/items
     let dragBrand=null;            // bi (brand reorder)
