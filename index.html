@@ -935,7 +935,8 @@ async function loadPartner(force){
   if(S.partner&&S.partner.state&&!force)return;
   S.partner={...(S.partner||{}),loading:true};render();
   const r=await partnerApi("/api/ya/partner/"+PARTNER_ID+"/state");
-  S.partner={loading:false,state:r&&r.ok?r:null,err:(r&&r.ok)?null:((r&&r.error)||"讀取失敗"),badToken:!!(r&&r.badToken)};
+  const jr=(r&&r.ok)?await partnerApi("/api/ya/partner/"+PARTNER_ID+"/jobs"):null;
+  S.partner={loading:false,state:r&&r.ok?r:null,jobs:(jr&&jr.ok)?jr.jobs:[],err:(r&&r.ok)?null:((r&&r.error)||"讀取失敗"),badToken:!!(r&&r.badToken)};
   render();
   if(S._pReload){S._pReload=false;loadPartner(true);}
 }
@@ -944,7 +945,7 @@ function ntw(n){return "$"+(Number(n)||0).toLocaleString();}
 function pDate(iso){const d=new Date(iso);if(isNaN(d))return String(iso||"").slice(0,10);
   return d.getFullYear()+"-"+String(d.getMonth()+1).padStart(2,"0")+"-"+String(d.getDate()).padStart(2,"0");}
 
-const P_CAT={sale:"賣出我們的貨",take:"跟我們調貨",service:"我們去安裝／配送",opening:"期初",other:"其他",install:"送貨安裝調貨・安裝",delivery:"送貨安裝調貨・送貨",advance:"送貨安裝調貨・調貨"};
+const P_CAT={sale:"賣出我們的貨",take:"跟我們調貨",service:"我們去安裝／配送",opening:"期初",collect:"代收客人款",other:"其他",install:"送貨安裝調貨・安裝",delivery:"送貨安裝調貨・送貨",advance:"送貨安裝調貨・調貨"};
 function pEntryInfo(e){
   const k=e.kind;let dir,title;
   if(k==="charge"){dir="他們待付";title=P_CAT[e.cat]||"應收";}
@@ -1496,6 +1497,57 @@ function renderPartnerTab(content){
   btnRow.appendChild(h("button",{style:{padding:"6px 10px",borderRadius:"10px",border:"1px solid var(--border)",background:"#fff",fontSize:"12px",fontWeight:600,cursor:"pointer"},onClick:()=>loadPartner(true)},P.loading?"⏳":"🔄 重新整理"));
   sum.appendChild(btnRow);
   content.appendChild(sum);
+
+  /* 立米特訂單（LINE 群組交辦的安裝／配送，阿淵 2026-12-25）：給立米特多少只在這裡 key，立米特看不到。
+     完成＋有金額 → 自動記「我們待付立米特」；代收（立米特跟客人收的現金）完成時自動記「立米特待付我們・代收」。 */
+  const jobs=(P.jobs||[]).filter(j=>j&&j.status!=="cancelled");
+  if(jobs.length){
+    const jc=h("div",{className:"card",style:{padding:"14px",marginBottom:"12px"}});
+    const need=jobs.filter(j=>!(j.amount>0));
+    jc.appendChild(h("div",{style:{fontWeight:700,fontSize:"14px",marginBottom:"8px"}},"立米特訂單（安裝／配送）"+(need.length?"　還沒填給立米特金額 "+need.length+" 張":"")));
+    jobs.slice(0,20).forEach(function(j){
+      const done=j.status==="done";
+      const row=h("div",{style:{display:"flex",gap:"8px",alignItems:"center",flexWrap:"wrap",padding:"8px 0",borderTop:"1px solid var(--border)",fontSize:"13px"}});
+      row.appendChild(h("div",{style:{flex:"1 1 220px",minWidth:"0"}},
+        h("b",null,j.no+" "+(j.typeLabel||"")+" "),
+        h("span",{style:{color:done?"var(--green)":"var(--sub)"}},done?"已完成 "+pDate(j.doneAt):"立米特處理中"),
+        h("div",{style:{color:"var(--sub)",fontSize:"12px"}},(j.items||"")+"｜"+String(j.name||"").slice(0,1)+"O"+String(j.name||"").slice(2)+(j.collect>0?"｜代收 "+ntw(j.collect):""))));
+      if(j.amount>0) row.appendChild(h("div",{style:{fontWeight:700,color:"var(--green)"}},"給立米特 "+ntw(j.amount)+(j.ledgerId?"（已記帳）":"（完成時記帳）")));
+      else if(!isPreview()) row.appendChild(h("button",{style:{padding:"7px 12px",borderRadius:"9px",border:"1px solid var(--green)",background:"#fff",color:"var(--green)",fontSize:"13px",fontWeight:700,cursor:"pointer"},onClick:async()=>{
+        const v=prompt(j.no+" "+(j.typeLabel||"")+"："+(j.items||"")+"\n這張要給立米特多少？（只有我們看得到）"+(j.collect>0?"\n（立米特代收 "+ntw(j.collect)+"，另外記，不相抵）":""),"");
+        if(v==null)return;const amt=parseInt(String(v).replace(/[^\d]/g,""),10);
+        if(!(amt>0)){showToast("⚠ 金額要大於 0");return;}
+        await pRun("jamt"+j.id,async()=>{
+          const r=await partnerApi("/api/ya/partner/"+PARTNER_ID+"/jobs/"+encodeURIComponent(j.id)+"/amount",{method:"POST",body:{amount:amt}});
+          if(!r||!r.ok){showToast("⚠ "+((r&&r.error)||"存不進去"));return;}
+          showToast("✅ "+j.no+" 給立米特 "+ntw(amt)+(r.ledger&&r.ledger.ok?"，已記「我們待付立米特」":"，完成時自動記帳"));loadPartner(true);
+        });
+      }},"填給立米特金額"));
+      jc.appendChild(row);
+    });
+    content.appendChild(jc);
+  }
+
+  /* 每月對帳（阿淵 2026-12-25）：不相抵，三個數字分開看 */
+  const mon=(st.monthly||[]).slice(0,6);
+  if(mon.length){
+    const mc=h("div",{className:"card",style:{padding:"14px",marginBottom:"12px",overflowX:"auto"}});
+    mc.appendChild(h("div",{style:{fontWeight:700,fontSize:"14px",marginBottom:"4px"}},"每月對帳（分開算，不相抵）"));
+    const tb=h("table",{style:{width:"100%",borderCollapse:"collapse",fontSize:"13px",textAlign:"right"}});
+    const th=(t,al)=>h("th",{style:{padding:"6px 8px",borderBottom:"1px solid var(--border)",color:"var(--sub)",fontWeight:600,textAlign:al||"right",whiteSpace:"nowrap"}},t);
+    const td=(t,c,al)=>h("td",{style:{padding:"6px 8px",borderBottom:"1px solid var(--border)",color:c||"var(--text)",fontWeight:700,textAlign:al||"right",whiteSpace:"nowrap"}},t);
+    tb.appendChild(h("tr",null,th("月份","left"),th("我們要付立米特"),th("立米特要付我們・貨款"),th("立米特要付我們・代收"),th("當月收／付款")));
+    mon.forEach(function(m){
+      tb.appendChild(h("tr",null,td(m.ym,null,"left"),
+        td(ntw(m.pay)+(m.payPending?"（待確認 "+ntw(m.payPending)+"）":""),"var(--green)"),
+        td(ntw(m.goods)+(m.unpriced?"（"+m.unpriced+" 筆待定價）":""),"var(--red)"),
+        td(ntw(m.collect),"#92400e"),
+        td("收 "+ntw(m.paidIn)+"／付 "+ntw(m.paidOut),"var(--sub)")));
+    });
+    mc.appendChild(tb);
+    mc.appendChild(h("div",{style:{fontSize:"11px",color:"var(--sub)",marginTop:"6px"}},"按記帳日期分月。代收＝立米特幫我們跟客人收的現金（含商品＋安裝費）。作廢的不算。"));
+    content.appendChild(mc);
+  }
 
   /* 待批價（杰哥 2026-09-16）：有貨過去了卻還沒算錢，一定要一眼看得到，
      不然就會變成期初那 11 項那樣 —— 放了一個禮拜都沒人發現帳是 0。
